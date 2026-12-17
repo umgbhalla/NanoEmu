@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const { connect, sleep, W, H } = require('./nano.cjs');
 
@@ -213,20 +213,30 @@ async function goHome() {
 }
 const pageSwipe = page => page ? nano.swipe(213, 215, 20, 215) : nano.swipe(20, 215, 213, 215);
 async function enter(app) {
-  const current = await goHome();
-  if (current !== app.page) {
-    await pageSwipe(app.page);
-    await waitHome(app.page);
+  async function pressIcon(current) {
+    if (current !== app.page) {
+      await pageSwipe(app.page);
+      await waitHome(app.page);
+    }
+    // The final Home pixels can precede RetailOS accepting icon input.
+    await sleep(600);
+    if (!dark && hash(await readFrame()) === homeHashes[app.page]) {
+      await nano.tap(app.x, app.y);
+    }
   }
-  // The final Home pixels can appear before RetailOS starts accepting
-  // Home icon input, particularly after dismissing the first-use tip.
-  await sleep(600);
-  await nano.tap(app.x, app.y);
+  await pressIcon(await goHome());
   let previous = '', repeats = 0;
   const opened = performance.now();
+  let retryAt = opened + 2400;
   return until(async () => {
     const data = await readFrame();
     const key = hash(data);
+    const page = homeHashes.indexOf(key);
+    if (page >= 0 && performance.now() >= retryAt) {
+      await pressIcon(page);
+      retryAt = performance.now() + 2400;
+      return;
+    }
     repeats = key === previous ? repeats + 1 : 0;
     previous = key;
     const clockFace = app.name === 'Clock' && performance.now() - opened > 900 &&
@@ -326,8 +336,12 @@ async function auditTransition(app, action, finish, label) {
   // Console verification and the closed PPM may still be in the log pipe
   // when its preceding present line has already arrived.
   if (!fault && end > start) {
-    await until(() => consoleChecks.has(end) && completedDumps.has(end),
-      `No completed console and PPM for frame ${end}`);
+    try {
+      await until(() => consoleChecks.has(end) && completedDumps.has(end),
+        `No completed console and PPM for frame ${end}`);
+    } catch (error) {
+      failed ||= error;
+    }
   }
   const dest = path.join(out, 'A8', app, label);
   fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
@@ -526,6 +540,13 @@ async function main() {
     await test('A8', a8);
   }
   await test('A7', async () => {
+    if (!speedOnly) {
+      const check = spawnSync('python3', [path.join(here, 'verify-lcd.py'), binary],
+        { encoding: 'utf8', timeout: 8000 });
+      fs.writeFileSync(path.join(out, 'A7-lcd-qtest.log'),
+        (check.stdout || '') + (check.stderr || '') + (check.error?.message || ''));
+      assert(check.status === 0, 'LCD partial-window QTest failed');
+    }
     if (await goHome() !== 0) { await pageSwipe(0); await waitHome(0); }
     await measure('Home swipe', async () => { await pageSwipe(1); await waitHome(1); });
     await measure('Settings launch', () => enter(apps[6]));

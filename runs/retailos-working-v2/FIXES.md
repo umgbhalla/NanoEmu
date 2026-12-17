@@ -66,6 +66,7 @@ reproduction before assigning their register layout.
 ./accept.sh --check-frames nano7-run-IPWQz4/frames
 python3 audit-guards.py --help
 python3 verify-spi.py NanoEmu-fixed.app/Contents/MacOS/qemu-system-arm
+python3 verify-lcd.py NanoEmu-fixed.app/Contents/MacOS/qemu-system-arm
 ```
 
 The full run includes A1 through A8. The baseline uses the original app and

@@ -17,6 +17,7 @@ files-from-mac/
 !/runs/retailos-working-v2/reset.txt
 !/runs/retailos-working-v2/run-window.sh
 !/runs/retailos-working-v2/verify-spi.py
+!/runs/retailos-working-v2/verify-lcd.py
 !/runs/retailos-working-v2/view.cjs
 !/runs/retailos-working-v2/viewer.html
 /.venv/
