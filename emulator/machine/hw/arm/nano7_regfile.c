@@ -32,6 +32,7 @@ typedef struct Nano7RegfileState {
     uint32_t preset_val;
     uint8_t fill;           /* value returned for never-written bytes */
     bool pgate;             /* power-gate request/status semantics */
+    bool dram_retention;    /* DRAM self-refresh handshake */
     uint8_t *regs;          /* flat store, accessed LE */
     GHashTable *seen;       /* dedup of (pc << 32) | offset */
     uint8_t *written;       /* per byte: ever written (read-back vs fill) */
@@ -76,7 +77,17 @@ static uint64_t nano7_regfile_read(void *opaque, hwaddr offset, unsigned size)
     unsigned i;
 
     nano7_regfile_log(s, offset, false, 0, size);
-    if (size == 4 && (offset & 3) == 0) {
+    if (s->dram_retention && offset == 0x104 && size == 4) {
+        uint32_t mode = ldl_le_p(s->regs + 0x100);
+        uint32_t command = ldl_le_p(s->regs + 0x11c);
+        uint32_t start = ldl_le_p(s->regs + 0x120);
+
+        /* DRAM contents stay in the machine RAM region. The suspend
+         * routine waits for both retained channels to acknowledge. */
+        return (mode & 0x0f000000) == 0x0a000000 &&
+               command == 1 && (start & 1) ? 0x00440000 : 0;
+    }
+    if (size == 4 && (offset & 3) == 0 && offset / 4 < 64) {
         uint32_t idx = offset >> 2;
 
         if (s->counter_mask & (1ULL << idx)) {
@@ -259,6 +270,7 @@ void nano7_regfile_attach2(MemoryRegion *parent, const char *name,
     s->preset_val = opts->preset_val;
     s->fill = opts->fill;
     s->pgate = opts->pgate;
+    s->dram_retention = opts->dram_retention;
     s->regs = g_malloc0(size);
     s->seen = g_hash_table_new(g_direct_hash, g_direct_equal);
     s->written = g_malloc0(size);

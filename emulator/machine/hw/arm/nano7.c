@@ -560,6 +560,14 @@ static void nano7_init(MachineState *machine)
                               0x1000, &o);
     }
     nano7_regfile_attach(get_system_memory(), "b3cf",  0x3cf00000, 0x1000);
+    /* IRAM suspend enters DRAM self-refresh before enabling wake IRQs. */
+    {
+        Nano7RegfileOpts o = { .fill = 0, .preset_off = -1,
+                              .preset2_off = -1, .preset3_off = -1,
+                              .dram_retention = true };
+        nano7_regfile_attach2(get_system_memory(), "dmc", 0x3d700000,
+                              0x1000, &o);
+    }
     /* 0x38a00000: FMC (NAND flash controller): stateful PPN model with
      * two PPN 1.0 CEs, see nano7_fmc.c. */
     nano7_regfile_attach(get_system_memory(), "b3c4",  0x3c400000, 0x1000);
