@@ -24,6 +24,17 @@ patched.writeUInt16LE(0x4800|((0x4a9c5c-0x4a9ae4)/4),0x4a9ae2);
 // NanoApps hb_silver_uitask.h and silver_resident.c, stock Thumb targets.
 for(const [slot,target] of [[0x7cba1c,0x085b49ad],[0x7cbb64,0x081c4505],[0x7cbb6c,0x082ae8dd],[0x7ab8a4,0x081e0a03]])patched.writeUInt32LE(target,slot);
 cap.copy(patched,0x970740,0xab2170,0xab2170+0x3a20);
+// During assisted startup, TCClock can process a clock update before its
+// notification receiver exists. The cache is already updated at this
+// point. Skip only the null receiver; keep the normal virtual callback.
+for(const [off,before,after] of [
+  [0x4a05ec,0x6801,0xb130], // cbz r0, 0x084a05fc
+  [0x4a05ee,0x4c09,0x6801], // ldr r1, [r0]
+  [0x4a05f6,0x4621,0x4907], // ldr r1, [pc, #28] (TCClock)
+]){
+  if(patched.readUInt16LE(off)!==before)throw Error('TCClock notification code changed');
+  patched.writeUInt16LE(after,off);
+}
 if(!legacyDisk){
   // Thumb: load the mailbox address, write r1/r2/r3, submit, read status.
   // All three entry points are word aligned in 39A10023.
