@@ -33,6 +33,7 @@
 #include "hw/core/cpu.h"
 #include "hw/loader.h"
 #include "sysemu/reset.h"
+#include "sysemu/runstate.h"
 #include "sysemu/sysemu.h"
 #include "qapi/visitor.h"
 #include "target/arm/cpu.h"
@@ -517,6 +518,15 @@ static const MemoryRegionOps nano7_rng_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
+static void nano7_log_shutdown(Notifier *notifier, void *data)
+{
+    ShutdownCause cause = *(ShutdownCause *)data;
+
+    fprintf(stderr, "[nano7] shutdown cause: %s\n", ShutdownCause_str(cause));
+}
+
+static Notifier nano7_shutdown = { .notify = nano7_log_shutdown };
+
 static void nano7_init(MachineState *machine)
 {
     Nano7MachineState *s = NANO7_MACHINE(machine);
@@ -969,6 +979,7 @@ static void nano7_init(MachineState *machine)
     }
 
     qemu_register_reset(nano7_cpu_reset, s);
+    qemu_register_shutdown_notifier(&nano7_shutdown);
 
     if (s->pcsample_ms) {
         s->pc_timer = timer_new_ms(QEMU_CLOCK_HOST, nano7_pcsample_tick, s);

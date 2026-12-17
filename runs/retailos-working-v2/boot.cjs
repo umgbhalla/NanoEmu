@@ -164,12 +164,14 @@ const lines=(unfinished+d).split('\n');
 unfinished=lines.pop();
 for(const line of lines){
 if(line.includes('GO 0x00000800') && sent++<2)q.stdin.write('writel 0x38a00004 0x40000000\n');
-if(/nano7-(lcd|touch|ui).*|guest reboot:|assertion failed/i.test(line))console.log(line);
+if(/nano7-(lcd|touch|ui).*|shutdown cause:|guest reboot:|assertion failed/i.test(line))console.log(line);
 if(line.includes('guest reboot:')){process.exitCode=1;stop()}
 }});
 q.on('close',(code,signal)=>{alive=false;clearTimeout(timer);
 errorLog.end();
 if(code && !process.exitCode)process.exitCode=code;
+if(signal && !process.exitCode)process.exitCode=1;
+console.log('QEMU exit:',signal||code);
 console.log('IO',calls,bytes,log.split('\n').filter(l=>/stack 0x|error:|guest reboot|nano7-(disp|lcd).*summary|nano7-pc/.test(l)).slice(-7));
 if(log.length<950)console.log(log);
 if(fs.existsSync(sock))fs.unlinkSync(sock);
