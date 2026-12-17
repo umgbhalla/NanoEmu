@@ -66,7 +66,20 @@ async function connect(run, onEvent = () => {}) {
   });
   const pos = (x, y) => [axis('x', x, W), axis('y', y, H)];
   const btn = down => ({ type: 'btn', data: { button: 'left', down } });
-  const input = events => qmp('input-send-event', { events });
+  async function sendInput(command, args) {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      try {
+        return await qmp(command, args);
+      } catch (error) {
+        // The legacy disk stops the VM briefly at its GDB callbacks.
+        // This rejection precedes delivery, so the input can be retried.
+        if (error.message !== 'VM not running' || Date.now() >= deadline) throw error;
+        await sleep(20);
+      }
+    }
+  }
+  const input = events => sendInput('input-send-event', { events });
 
   async function tap(x, y, hold = 200) {
     await input(pos(x, y));
@@ -86,7 +99,7 @@ async function connect(run, onEvent = () => {}) {
     }
     await input([...pos(x2, y2), btn(false)]);
   }
-  const key = (data, hold = 200) => qmp('send-key', {
+  const key = (data, hold = 200) => sendInput('send-key', {
     keys: [{ type: 'qcode', data }], 'hold-time': hold,
   });
   const shot = out => qmp('screendump', {
