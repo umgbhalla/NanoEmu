@@ -12,4 +12,7 @@ export ICOUNT="${ICOUNT:-off}"
 export HOST_AUDIO="${HOST_AUDIO-1}"
 export NANO7_FRAME="${NANO7_FRAME:-1}"
 export NANO7_RTC="${NANO7_RTC:-local}"
+if [ "${NANO7_FILES+x}" != x ] && [ -d "$PWD/Files" ]; then
+    export NANO7_FILES="$PWD/Files"
+fi
 exec ./reproduce-here.sh

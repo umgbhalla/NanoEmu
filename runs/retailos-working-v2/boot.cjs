@@ -1,7 +1,8 @@
 // NanoEmu v1.3.0, 39A10023 ONLY. Run: node boot.cjs /path/to/qemu-system-arm /path/to/NI-firmware.bin /path/to/Firmware.MSE /path/to/bootrom-vrom.bin
-const net=require('net'),fs=require('fs'),{spawn}=require('child_process'),path=require('path'),crypto=require('crypto');
+const net=require('net'),fs=require('fs'),{spawn,spawnSync}=require('child_process'),path=require('path'),crypto=require('crypto');
 if(process.argv.length!==6) throw Error('Usage: node boot.cjs QEMU CAPTURE Firmware.MSE bootrom-vrom.bin');
 const [Q,capPath,fwPath,romPath]=process.argv.slice(2).map(p=>path.resolve(p));
+const filesDir=process.env.NANO7_FILES ? path.resolve(process.env.NANO7_FILES) : '';
 fs.accessSync(Q,fs.constants.X_OK);
 function input(file,hash){const b=fs.readFileSync(file);
 if(crypto.createHash('sha256').update(b).digest('hex')!==hash)throw Error('Wrong build or wrong input: '+file);
@@ -12,6 +13,7 @@ const rom=input(romPath,'c1334c6444158548cc5c43776a03f3553b3a8dfdcdce971ceef097f
 const dir=fs.mkdtempSync(path.resolve('nano7-run-'));process.chdir(dir); console.log('Test directory:',dir);
 const name='boot',sock='local-'+process.pid+'.sock';
 const legacyDisk=process.env.LEGACY_DISK==='1';
+if(legacyDisk&&filesDir)throw Error('NANO7_FILES requires the assisted block image');
 const probeCodecPio=process.env.CODEC_PIO_PROBE==='1';
 const rtc=process.env.NANO7_RTC||'snapshot';
 if(!/^(?:local|host|snapshot|[0-9]+)$/.test(rtc))throw Error('NANO7_RTC must be local, host, snapshot, or Unix seconds');
@@ -116,6 +118,18 @@ if(!legacyDisk){
     fs.ftruncateSync(fd,top*4096);
     write(fw,64);
     for(const lba of [0,base,base+63,base+69,base+64,base+70,base+95,base+95+942])write(page(lba),lba);
+    if(filesDir){
+      const files=fs.readdirSync(filesDir,{withFileTypes:true})
+        .filter(file=>file.isFile()&&file.name!=='.DS_Store'&&!file.name.startsWith('._'))
+        .map(file=>path.join(filesDir,file.name)).sort();
+      if(files.length){
+        const importer=path.resolve(__dirname,'../../emulator/tools/disk_import.py');
+        const result=spawnSync('python3',[importer,image,...files,'--write-image','--dir','/',
+          '--part-block',String(base+63)],{stdio:'inherit'});
+        if(result.error)throw result.error;
+        if(result.status!==0)throw Error('Could not stage files on the guest FAT32 volume');
+      }
+    }
   }finally{fs.closeSync(fd)}
   args[1]+=',retail-disk='+image;
 }

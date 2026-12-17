@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""disk_import.py -- put new files into a folder of the emulated iPod's disk,
-without touching the disk image: the result is a N7PATCH1 patch for run.sh
---nand-patch (the format of disk_patch.py).
+"""disk_import.py -- put new files into a folder of the emulated iPod's disk.
+Output a N7PATCH1 patch for run.sh --nand-patch (the format of disk_patch.py),
+or write directly to a new, offline image with --write-image.
 
-  disk_import.py IMG FILE... -o PATCH [--dir /Apps/Data/Importar]
+  disk_import.py IMG FILE... {-o PATCH | --write-image} [--dir /Apps/Data/Importar]
                  [--part-block 63] [--lba-offset 49216]
 
 Each FILE gets a directory entry (long name + 8.3 alias) in --dir, a cluster
@@ -15,8 +15,10 @@ keeps its own copy in RAM). The default folder is the one the NanoSync
 homebrew app imports MP3s from."""
 import argparse
 import os
+import shutil
 import struct
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -62,13 +64,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('img')
     ap.add_argument('files', nargs='+')
-    ap.add_argument('-o', '--out', required=True)
+    output = ap.add_mutually_exclusive_group(required=True)
+    output.add_argument('-o', '--out')
+    output.add_argument('--write-image', action='store_true',
+                        help='edit a fresh offline image in place')
     ap.add_argument('--dir', default='/Apps/Data/Importar')
     ap.add_argument('--part-block', type=int, default=63)
     ap.add_argument('--lba-offset', type=int, default=49216)
     a = ap.parse_args()
 
-    f = open(a.img, 'rb')
+    f = open(a.img, 'r+b' if a.write_image else 'rb')
     fat = Fat32(f, a.part_block)
     if fat.bps != BLK:
         sys.exit('expected 4 KB sectors, got %d' % fat.bps)
@@ -76,6 +81,8 @@ def main():
     fatsz = struct.unpack_from('<I', bs, 36)[0]
     nfats = bs[16]
     totsec = struct.unpack_from('<I', bs, 32)[0]
+    if a.write_image and fat.base + totsec * BLK > os.fstat(f.fileno()).st_size:
+        sys.exit('FAT32 partition exceeds image size')
     nclus = (totsec - fat.data_off // fat.bps) // fat.spc + 2
 
     # the folder
@@ -119,26 +126,56 @@ def main():
             cl -= 1
     free = free_from_end()
 
-    blocks = {}             # partition byte offset -> 4 KB block
+    staged_data = None if a.write_image else tempfile.TemporaryFile()
+    block_count = 0
+
+    def write_block(off, data):
+        nonlocal block_count
+        if off < 0 or off + BLK > totsec * BLK or off % BLK or len(data) != BLK:
+            sys.exit('FAT32 block exceeds partition bounds or is misaligned')
+        pos = fat.base + off
+        if a.write_image:
+            f.seek(pos)
+            f.write(data)
+        else:
+            lba = pos // BLK + a.lba_offset
+            staged_data.write(struct.pack('<Q', lba) + data)
+        block_count += 1
+
     now = time.time()
     tm, dt = dos_time(now)
     for path in a.files:
         name = os.path.basename(path)
+        if (len(name.encode('utf-16-le')) > 510 or name.rstrip(' .') != name or
+                any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)):
+            sys.exit('%s is not a valid FAT32 name' % name)
         if name.lower() in existing:
             print('skip (already there): %s' % name)
             continue
-        data = open(path, 'rb').read()
-        ncl = max(1, (len(data) + fat.csize - 1) // fat.csize)
-        chain = [next(free) for _ in range(ncl)]
-        chain.reverse()                 # ascending order on disk
-        for i, cl in enumerate(chain):
-            fat_set(cl, chain[i + 1] if i + 1 < ncl else 0x0fffffff)
-            chunk = data[i * fat.csize:(i + 1) * fat.csize]
-            chunk = chunk.ljust(fat.csize, b'\0')
-            for j in range(0, fat.csize, BLK):
-                blocks[fat.coff(cl) + j] = chunk[j:j + BLK]
+        with open(path, 'rb') as src:
+            size = os.fstat(src.fileno()).st_size
+            if size > 0xffffffff:
+                sys.exit('%s exceeds FAT32 file size' % name)
+            ncl = max(1, (size + fat.csize - 1) // fat.csize)
+            chain = [cl for _, cl in zip(range(ncl), free)]
+            if len(chain) != ncl:
+                sys.exit('no room left for %s' % name)
+            chain.reverse()                 # ascending order on disk
+            for i, cl in enumerate(chain):
+                fat_set(cl, chain[i + 1] if i + 1 < ncl else 0x0fffffff)
+                amount = min(fat.csize, size - i * fat.csize)
+                chunk = src.read(amount)
+                if len(chunk) != amount:
+                    sys.exit('%s shrank while staging' % name)
+                chunk = chunk.ljust(fat.csize, b'\0')
+                for j in range(0, fat.csize, BLK):
+                    write_block(fat.coff(cl) + j, chunk[j:j + BLK])
+            if src.read(1):
+                sys.exit('%s grew while staging' % name)
         # 8.3 alias NSIMxxxx.MP3 / .EXT
-        ext = os.path.splitext(name)[1][1:].upper().encode('ascii', 'replace')[:3]
+        ext = os.path.splitext(name)[1][1:].upper()
+        ext = bytes(ord(c) if c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' else 95
+                    for c in ext[:3])
         k = 0
         while True:
             short = b'NSIM%04d' % k + ext.ljust(3, b' ')
@@ -155,7 +192,7 @@ def main():
         struct.pack_into('<H', e, 20, chain[0] >> 16)
         struct.pack_into('<HH', e, 22, tm, dt)
         struct.pack_into('<H', e, 26, chain[0] & 0xffff)
-        struct.pack_into('<I', e, 28, len(data))
+        struct.pack_into('<I', e, 28, size)
         ents.append(bytes(e))
         # a run of free slots (0x00 end marker or 0xe5 deleted)
         need = len(ents)
@@ -182,24 +219,25 @@ def main():
                 dirdata[nxt] = 0x00
         existing.add(name.lower())
         print('add %s: %d bytes, %d clusters from %d, alias %s' % (
-            name, len(data), ncl, chain[0], short.decode()))
+            name, size, ncl, chain[0], short.decode()))
 
-    # directory clusters, both FATs
-    for idx, cl in enumerate(dir_chain):
-        for j in range(0, fat.csize, BLK):
-            o = idx * fat.csize + j
-            blocks[fat.coff(cl) + j] = bytes(dirdata[o:o + BLK])
+    # Commit both FATs before making their files visible in the directory.
     for sec, s in fatcache.items():
         if bytes(s) != fat.read(fat.fat_off + sec * BLK, BLK):
             for k in range(nfats):
-                blocks[fat.fat_off + (k * fatsz + sec) * BLK] = bytes(s)
+                write_block(fat.fat_off + (k * fatsz + sec) * BLK, bytes(s))
+    for idx, cl in enumerate(dir_chain):
+        for j in range(0, fat.csize, BLK):
+            o = idx * fat.csize + j
+            write_block(fat.coff(cl) + j, bytes(dirdata[o:o + BLK]))
+    f.close()
 
-    with open(a.out, 'wb') as o:
-        o.write(b'N7PATCH1')
-        for off in sorted(blocks):
-            lba = (fat.base + off) // BLK + a.lba_offset
-            o.write(struct.pack('<Q', lba) + blocks[off])
-    print('%s: %d blocks' % (a.out, len(blocks)))
+    if staged_data:
+        with staged_data, open(a.out, 'wb') as o:
+            o.write(b'N7PATCH1')
+            staged_data.seek(0)
+            shutil.copyfileobj(staged_data, o)
+    print('%s: %d blocks' % (a.out or a.img, block_count))
 
 
 if __name__ == '__main__':
