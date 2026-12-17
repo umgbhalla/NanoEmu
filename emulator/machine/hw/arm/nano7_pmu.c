@@ -70,6 +70,7 @@
 #define PMU_HOLD_MS     100
 #define PMU_MIN_HOLD_MS 200         /* shortest press the guest sees */
 #define PMU_MAX_HOLD_MS 1000        /* bound a deferred release */
+#define PMU_SAMPLED_HOLD_MS 80      /* allow the guest to debounce the level */
 #define PMU_RELEASE_POLL_MS 10
 #define PMU_SCRIPT_MAX  32
 #define PMU_BATT_MV     4190        /* full: level 15 in every temp band */
@@ -113,6 +114,7 @@ typedef struct Nano7PmuState {
     QEMUTimer *script_timer;
     QEMUTimer *release_timer[NANO7_BTN_COUNT];
     int64_t press_ns[NANO7_BTN_COUNT];  /* guest time of the last press */
+    int64_t sampled_ns[NANO7_BTN_COUNT];
     uint8_t sampled_press;             /* active levels seen by the guest */
 } Nano7PmuState;
 
@@ -249,7 +251,9 @@ static uint8_t pmu_read(void *opaque)
         for (btn = 0; btn < NANO7_BTN_COUNT; btn++) {
             const PmuBtn *b = &pmu_btns[btn];
 
-            if (b->lvl_reg == r && !(s->regs[r] & b->lvl_bit)) {
+            if (b->lvl_reg == r && !(s->regs[r] & b->lvl_bit) &&
+                !(s->sampled_press & (1u << btn))) {
+                s->sampled_ns[btn] = nano7_now_ns();
                 s->sampled_press |= 1u << btn;
             }
         }
@@ -298,7 +302,6 @@ void nano7_pmu_button(int btn, bool pressed)
 {
     Nano7PmuState *s = pmu_singleton;
     const PmuBtn *b;
-    int64_t now;
     bool pending;
 
     if (!s || btn < 0 || btn >= NANO7_BTN_COUNT) {
@@ -316,10 +319,15 @@ void nano7_pmu_button(int btn, bool pressed)
         s->press_ns[btn] = nano7_now_ns();
         s->sampled_press &= ~(1u << btn);
     } else {
+        int64_t now = nano7_now_ns();
         int64_t earliest = s->press_ns[btn] + PMU_MIN_HOLD_MS * 1000000LL;
         int64_t latest = s->press_ns[btn] + PMU_MAX_HOLD_MS * 1000000LL;
 
-        now = nano7_now_ns();
+        if (s->sampled_press & (1u << btn)) {
+            int64_t debounce = s->sampled_ns[btn] + PMU_SAMPLED_HOLD_MS * 1000000LL;
+
+            earliest = MIN(latest, MAX(earliest, debounce));
+        }
         if (now < earliest) {
             nano7_timer_mod(s->release_timer[btn], earliest);
             return;
@@ -463,13 +471,14 @@ static int pmu_pre_load(void *opaque)
     Nano7PmuState *s = opaque;
 
     memset(s->press_ns, 0, sizeof(s->press_ns));
+    memset(s->sampled_ns, 0, sizeof(s->sampled_ns));
     s->sampled_press = 0;
     return 0;
 }
 
 static const VMStateDescription vmstate_pmu = {
     .name = "nano7-pmu",
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 1,
     .pre_load = pmu_pre_load,
     .fields = (const VMStateField[]) {
@@ -484,6 +493,7 @@ static const VMStateDescription vmstate_pmu = {
                                 NANO7_BTN_COUNT),
         VMSTATE_INT64_ARRAY_V(press_ns, Nano7PmuState, NANO7_BTN_COUNT, 2),
         VMSTATE_UINT8_V(sampled_press, Nano7PmuState, 2),
+        VMSTATE_INT64_ARRAY_V(sampled_ns, Nano7PmuState, NANO7_BTN_COUNT, 3),
         VMSTATE_END_OF_LIST()
     }
 };

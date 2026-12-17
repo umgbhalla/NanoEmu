@@ -83,6 +83,8 @@ def verify(binary):
             i2c_send(1)
             write(I2C + 4, 0xd0)
             step(20000000)
+            assert not pmu_read(7) & 0x10, "Home released during guest debounce"
+            step(70000000)
             assert pmu_read(7) & 0x10, "Home remained pressed after sampling and acknowledgment"
         finally:
             qemu.terminate()
