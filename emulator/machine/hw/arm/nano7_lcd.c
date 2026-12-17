@@ -39,11 +39,11 @@
  * stop completes at once (bit 8 reads clear, bit 1 set); re-enabling
  * (bit 0 0 -> 1) clears bit 1. Nothing waits for bit 1 to clear.
  * Model: registers read back what was written. Every 16.67 ms GPIO 14
- * goes low for 1 ms (falling edge -> pending). At each TE the enabled
- * windows are composited (window 0 opaque, window 1 over it with its
- * alpha); a changed composite is copied into the panel memory (GRAM), so
- * direct DSI drawing survives until the OS flips a new frame. GRAM goes to
- * nano7_ui.c (the QEMU console, rotation / zoom) at the TE after a change.
+ * goes low for 1 ms (falling edge -> pending). The guest handles this
+ * interrupt, commits its windows, arms the DSI bridge at +0x80, then
+ * sends DCS SET_COLUMN/SET_PAGE/WRITE_MEMORY_START. Latch the composite at
+ * that last command. Reading the live buffers at TE could sample a buffer
+ * which the compositor was still updating or had already begun reusing.
  * The DSI FIFOs always read empty; packets complete at once. With
  * disp-dump=DIR a changed frame is also written as DIR/screen-NNNNN.ppm.
  *
@@ -72,9 +72,12 @@ typedef struct Nano7LcdState {
     bool te_low;
     uint32_t stops;             /* reg 0 stop requests (the first logged) */
     bool dsi_trace;             /* NANO7_DSI_TRACE: log all DSI traffic */
+    bool audit;                 /* NANO7_LCD_AUDIT: retain all changed frames */
+    bool bridge_seen, bridge_armed;
+    bool bridge_only;           /* assisted boot: wait for first panel push */
     char *dump_dir;
     uint32_t fb[NANO7_LCD_W * NANO7_LCD_H];   /* panel GRAM, XRGB: shown */
-    uint32_t comp[NANO7_LCD_W * NANO7_LCD_H]; /* last window composite */
+    uint32_t comp[NANO7_LCD_W * NANO7_LCD_H]; /* window composite */
     bool dirty;                 /* GRAM changed since the last TE */
     MemoryRegion dsim_mr;       /* 0x3d800000 MIPI DSI controller */
     MemoryRegion bridge_mr;     /* 0x38300000 DSI transport bridge */
@@ -181,7 +184,7 @@ static void lcd_dump(Nano7LcdState *s)
     unsigned i;
     FILE *f;
 
-    if (s->dumps >= LCD_DUMP_MAX) {
+    if (!s->audit && s->dumps >= LCD_DUMP_MAX) {
         return;
     }
     for (i = 0; i < ARRAY_SIZE(s->fb); i++) {
@@ -189,7 +192,8 @@ static void lcd_dump(Nano7LcdState *s)
         rgb[i * 3 + 1] = s->fb[i] >> 8;
         rgb[i * 3 + 2] = s->fb[i];
     }
-    path = g_strdup_printf("%s/screen-%05" PRIu64 ".ppm", s->dump_dir, s->tes);
+    path = g_strdup_printf("%s/screen-%07" PRIu64 ".ppm", s->dump_dir,
+                           s->updates);
     f = fopen(path, "wb");
     if (!f) {
         fprintf(stderr, "[nano7-lcd] cannot write %s\n", path);
@@ -205,12 +209,36 @@ static void lcd_dump(Nano7LcdState *s)
     fflush(stderr);
 }
 
-/* Composite the enabled windows; push the frame out if it changed. */
-static void lcd_scanout(Nano7LcdState *s)
+static void lcd_publish(Nano7LcdState *s)
 {
-    uint32_t hash = 2166136261u;
-    unsigned i;
+    if (!s->dirty) {
+        return;
+    }
+    s->dirty = false;
+    nano7_ui_frame(s->fb);
+    s->updates++;
+    if (s->audit) {
+        fprintf(stderr, "[nano7-lcd] console %" PRIu64 " %s\n", s->updates,
+                nano7_ui_frame_at_console(s->fb) ? "match" : "mismatch");
+    }
+    if (s->dump_dir) {
+        lcd_dump(s);
+    }
+}
 
+/* Retain panel GRAM outside the commanded rectangle. No TE callback reads
+ * live DRAM once the panel is using command-mode transfers. */
+static void lcd_scanout(Nano7LcdState *s, bool bridge)
+{
+    unsigned x0 = bridge ? s->win_x0 : 0;
+    unsigned y0 = bridge ? s->win_y0 : 0;
+    unsigned x1 = bridge ? MIN(s->win_x1 + 1, NANO7_LCD_W) : NANO7_LCD_W;
+    unsigned y1 = bridge ? MIN(s->win_y1 + 1, NANO7_LCD_H) : NANO7_LCD_H;
+    unsigned y;
+
+    if (x1 <= x0 || y1 <= y0) {
+        return;
+    }
     memset(s->comp, 0, sizeof(s->comp));
     if (s->regs[0x04 / 4] & 0x10) {
         lcd_window(s, 0);
@@ -218,23 +246,33 @@ static void lcd_scanout(Nano7LcdState *s)
     if (s->regs[0x04 / 4] & 0x20) {
         lcd_window(s, 1);
     }
-    for (i = 0; i < ARRAY_SIZE(s->comp); i++) {
-        hash = (hash ^ s->comp[i]) * 16777619u;
-    }
-    if (s->tes == 1 || hash != s->last_hash) {
+    if (!bridge) {
+        uint32_t hash = 2166136261u;
+
+        for (y = 0; y < ARRAY_SIZE(s->comp); y++) {
+            hash = (hash ^ s->comp[y]) * 16777619u;
+        }
+        if (hash == s->last_hash) {
+            lcd_publish(s);
+            return;
+        }
         s->last_hash = hash;
-        memcpy(s->fb, s->comp, sizeof(s->fb));
-        s->dirty = true;
     }
-    if (!s->dirty) {
-        return;
+    for (y = y0; y < y1; y++) {
+        size_t i = y * NANO7_LCD_W + x0;
+        size_t len = (x1 - x0) * sizeof(s->fb[0]);
+
+        if (memcmp(s->fb + i, s->comp + i, len)) {
+            memcpy(s->fb + i, s->comp + i, len);
+            s->dirty = true;
+        }
     }
-    s->dirty = false;
-    nano7_ui_frame(s->fb);
-    s->updates++;
-    if (s->dump_dir) {
-        lcd_dump(s);
+    if (s->dirty && s->audit) {
+        fprintf(stderr, "[nano7-lcd] present %" PRIu64 " %s TE %" PRIu64
+                " region %u,%u-%u,%u\n", s->updates + 1,
+                bridge ? "bridge" : "scanout", s->tes, x0, y0, x1, y1);
     }
+    lcd_publish(s);
 }
 
 static void lcd_te(void *opaque)
@@ -246,7 +284,12 @@ static void lcd_te(void *opaque)
         s->te_low = true;
         s->tes++;
         nano7_gpio_set_level(NANO7_GPIO_LCD_TE, 0);
-        lcd_scanout(s);
+        if (!s->bridge_seen && !s->bridge_only &&
+            (s->regs[0x04 / 4] & 0x30)) {
+            lcd_scanout(s, false);
+        } else {
+            lcd_publish(s);
+        }
         nano7_timer_mod(s->te_timer, now + LCD_TE_LOW);
     } else {
         s->te_low = false;
@@ -406,6 +449,10 @@ static void dsim_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
 
         if ((type == 0x29 || type == 0x39) && len && len <= s->pkt_len) {
             dsi_dcs(s, s->pkt, len);
+        } else if (type == 0x05 && (len & 0xff) == 0x2c &&
+                   s->bridge_armed) {
+            s->bridge_armed = false;
+            lcd_scanout(s, true);
         }
         if (s->dsi_packets++ < 8 || s->dsi_trace) {
             fprintf(stderr, "[nano7-lcd] t=%.3f s DSI packet type 0x%02x len "
@@ -427,7 +474,8 @@ static void dsim_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
  * wait to read it back (0x08003526); +0x80 = 1 pushes a frame to the
  * panel. Unmapped (reads 0) the waits failed on every wake -> OS panic.
  * Model: registers read back what was written; +0x1c always idle, +0x30
- * and +0x80 commands complete at once.
+ * commands complete at once. +0x80 arms the window transfer; the guest
+ * sends the panel address and starts writing immediately afterward.
  */
 #define BRIDGE_IDLE     0x1000
 
@@ -451,6 +499,11 @@ static void bridge_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
     Nano7LcdState *s = opaque;
 
     s->bridge_regs[off / 4] = v;
+    if (off == 0x80 && (v & 1)) {
+        s->bridge_seen = s->bridge_armed = true;
+    } else if (off == 0x80 && !v) {
+        s->bridge_armed = false;
+    }
 }
 
 static const MemoryRegionOps bridge_ops = {
@@ -493,11 +546,13 @@ static bool lcd_bridge_needed(void *opaque)
 
 static const VMStateDescription vmstate_lcd_bridge = {
     .name = "nano7-lcd/bridge",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .needed = lcd_bridge_needed,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(bridge_regs, Nano7LcdState, 0x100 / 4),
+        VMSTATE_BOOL_V(bridge_seen, Nano7LcdState, 2),
+        VMSTATE_BOOL_V(bridge_armed, Nano7LcdState, 2),
         VMSTATE_END_OF_LIST()
     }
 };
@@ -542,6 +597,8 @@ void nano7_lcd_attach(MemoryRegion *parent, hwaddr base, const char *dump_dir)
         g_mkdir_with_parents(dump_dir, 0755);
     }
     s->dsi_trace = getenv("NANO7_DSI_TRACE") != NULL;
+    s->audit = getenv("NANO7_LCD_AUDIT") != NULL;
+    s->bridge_only = getenv("NANO7_LCD_BRIDGE_ONLY") != NULL;
     lcd_singleton = s;
     atexit(lcd_summary);
     vmstate_register_any(NULL, &vmstate_lcd, s);

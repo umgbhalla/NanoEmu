@@ -26,5 +26,7 @@ void nano7_gpio_model_pin_both_edges(unsigned n, int level);
 bool nano7_gpio_irq_armed(unsigned n);
 /* drive a modeled input pin; a falling edge latches its pending bit */
 void nano7_gpio_set_level(unsigned n, int level);
+/* Latch an additional event for a line that is already asserted. */
+void nano7_gpio_latch_event(unsigned n);
 
 #endif

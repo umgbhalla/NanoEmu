@@ -22,8 +22,9 @@
  *   +0x280..+0x28c blend: w0/w1 source colour/alpha factor, w2/w3 dest;
  *                each: bits 30:29 selector (0 = the word's own constant:
  *                bytes 0-2 colour, byte 0 alpha), 27:24 op (0 one, 1 source
- *                alpha, 7 constant alpha = low byte of w1 / w3), bit 28 =
- *                1 - factor. out = S * fs + D * fd per channel.
+ *                alpha, 7 source alpha modulated by the low byte of
+ *                w1 / w3), bit 28 = 1 - factor. Colour factor selector 3
+ *                with op 5 selects the solid colour at +0x290.
  *   +0x04 bit 17 (Session 66): set by the record builder 0x081bb8e8 from
  *                a per-blit state flag (params +0x2c), seen only on the
  *                compositor's blit of an OpenGL ES layer (mode 0x22020000,
@@ -143,22 +144,20 @@ static inline uint32_t disp_src_px(uint32_t fmt, uint32_t base,
 
 /* blend factor (0..255) from one +0x280 word: selector 0 = the word's own
  * constant for this channel (bytes 0-2 colour, byte 0 alpha), else op 0
- * one, 1 source alpha, 7 constant alpha (low byte of w1 / w3); bit 28
- * inverts. Checked against every preset the driver uses (Session 18). */
+ * one, 1 source alpha, 5 solid alpha, 7 source alpha scaled by the
+ * programmed opacity. Bit 28 inverts the computed factor. */
 static unsigned disp_factor(uint32_t w, unsigned sa, unsigned konst,
                             unsigned chan_const)
 {
     unsigned f;
 
-    if (!((w >> 29) & 3)) {
-        f = chan_const;
-    } else {
-        switch ((w >> 24) & 0xf) {
-        case 0:  f = 255; break;
-        case 1:  f = sa; break;
-        case 7:  f = konst; break;
-        default: f = 255; break;
-        }
+    switch ((w >> 24) & 0xf) {
+    case 5: f = konst; break;
+    case 7: f = (sa * konst + 127) / 255; break;
+    default:
+        f = ((w >> 29) & 3) ? (((w >> 24) & 0xf) == 1 ? sa : 255) :
+            chan_const;
+        break;
     }
     return (w & (1u << 28)) ? 255 - f : f;
 }
@@ -171,12 +170,18 @@ static uint32_t disp_blend(Nano7DispState *s, uint32_t S, uint32_t D,
     uint32_t w0 = s->regs[0x280 / 4], w1 = s->regs[0x284 / 4];
     uint32_t w2 = s->regs[0x288 / 4], w3 = s->regs[0x28c / 4];
     unsigned sa = S >> 24;
+    bool solid = ((w0 >> 24) & 0x6f) == 0x65;
     uint32_t out = 0;
     int sh;
 
+    if (solid) {
+        S = s->regs[0x290 / 4];
+        sa = S >> 24;
+    }
     for (sh = 0; sh < 32; sh += 8) {
         bool alpha = sh == 24;
-        unsigned fs = alpha ? disp_factor(w1, sa, w1 & 0xff, w1 & 0xff) :
+        unsigned fs = alpha && solid ? 255 :
+                      alpha ? disp_factor(w1, 255, w1 & 0xff, w1 & 0xff) :
                       disp_factor(w0, premul ? 255 : sa, w1 & 0xff,
                                   (w0 >> sh) & 0xff);
         unsigned fd = alpha ? disp_factor(w3, sa, w3 & 0xff, w3 & 0xff) :

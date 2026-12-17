@@ -355,7 +355,7 @@ static void n7_selftest(NSMenu *bar)
     nano7_ui_command(NANO7_UI_SHOT, 0);
 }
 
-static void n7_try_install(void *opaque)
+static void n7_install_on_main(void)
 {
     NSMenu *bar;
     NSWindow *win;
@@ -376,6 +376,17 @@ static void n7_try_install(void *opaque)
             "thread)\n", scale, [NSThread isMainThread] ? "main" : "OTHER");
     if (getenv("NANO7_MENU_SELFTEST")) {
         n7_selftest(bar);
+    }
+}
+
+static void n7_try_install(void *opaque)
+{
+    if ([NSThread isMainThread]) {
+        n7_install_on_main();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            n7_install_on_main();
+        });
     }
 }
 

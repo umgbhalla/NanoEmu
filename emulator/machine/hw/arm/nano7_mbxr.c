@@ -60,6 +60,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "qemu/timer.h"
 #include "nano7_mbxr.h"
 #include "exec/memory.h"
 #include "exec/address-spaces.h"
@@ -1550,6 +1551,11 @@ void mbxr_doorbell(MbxR *r, uint32_t v)
                 }
                 fputc('\n', stderr);
             }
+            if (i < n && (s[i] >> 28) == 0x8) {
+                /* A state-only packet can precede a VGP upload in the same
+                 * segment. Let the command parser consume the upload. */
+                continue;
+            }
             draw_cmd(r, &s[i], n - i);
             i = n;                              /* vertices to the end */
         } else if (w == 0xf0000000) {
@@ -1638,6 +1644,7 @@ static bool gpu_rw(const uint32_t *core, uint32_t va, void *buf, uint32_t len,
 typedef struct HostTex {
     uint32_t key[3];
     unsigned w, h;              /* level 0 */
+    unsigned sample_w, sample_h; /* logical size for packed linear images */
     uint32_t *texel;            /* linear ARGB8888, all levels */
     bool linear;                /* bilinear filter (word 1 bit 31) */
     bool clamp_s, clamp_t;      /* GL_CLAMP_TO_EDGE (word 0 bits 31 / 29) */
@@ -1973,6 +1980,51 @@ static bool load_tex_pvrtc(MbxR *r, const uint32_t *core, const MbxTex *t,
     return true;
 }
 
+/*
+ * The compositor samples pitched XRGB and ARGB surfaces using the logical
+ * texture dimensions from word 0. For example the 240-pixel scanout uses a
+ * 2048-pixel coordinate scale, whereas a 240x164 transition layer uses
+ * 256. The pitch occupies the high six bits of the address field. Load
+ * complete mapped rows only and clamp the sampler to available storage.
+ */
+static bool load_tex_linear(const uint32_t *core, const MbxTex *t, HostTex *h)
+{
+    unsigned width = 8u << ((t->w[0] >> 24) & 0xf);
+    unsigned height = 8u << ((t->w[0] >> 20) & 0xf);
+    unsigned pitch = ((t->w[1] >> 18) & 0x3f) * 16;
+    unsigned rows = MIN(height, FB_MAX_H);
+    uint32_t va = (t->w[1] & 0x3ffff) << 7;
+    uint32_t opaque = TEX_FMT(t->w[0]) == 0x18 ? 0xff000000u : 0;
+    g_autofree uint32_t *pixels = NULL;
+
+    if (!pitch || pitch > width || width > 2048 || height > 2048) {
+        return false;
+    }
+    pixels = g_new(uint32_t, pitch * rows);
+    for (h->h = 0; h->h < rows; h->h++) {
+        uint32_t *row = &pixels[h->h * pitch];
+
+        if (!gpu_rw(core, va + h->h * pitch * 4, row, pitch * 4, false)) {
+            break;
+        }
+        for (unsigned x = 0; x < pitch; x++) {
+            row[x] = le32_to_cpu(row[x]) | opaque;
+        }
+    }
+    if (!h->h) {
+        return false;
+    }
+    h->w = pitch;
+    h->sample_w = width;
+    h->sample_h = height;
+    h->nlev = 1;
+    h->clamp_s = h->clamp_t = true;
+    h->linear = t->w[1] & TEX_BILINEAR;
+    h->texel = g_steal_pointer(&pixels);
+    memcpy(h->key, t->w, sizeof(h->key));
+    return true;
+}
+
 static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
                      HostTex *h)
 {
@@ -1983,7 +2035,15 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
     if (t->w[0] & TEX_PVRTC) {
         return load_tex_pvrtc(r, core, t, h);
     }
+    if ((t->w[1] & 0xfc0000) &&
+        (TEX_FMT(t->w[0]) == 0x18 || TEX_FMT(t->w[0]) == 0x19)) {
+        return load_tex_linear(core, t, h);
+    }
     if (!mbxr_tex_params(r, t, &lw, &lh, &bpp)) {
+        if (getenv("NANO7_MBX_JOBS")) {
+            fprintf(stderr, "[nano7-mbxr] texture descriptor %08x %08x %08x\n",
+                    t->w[0], t->w[1], t->w[2]);
+        }
         return false;
     }
     h->w = 1u << lw;
@@ -2241,7 +2301,9 @@ static inline int tex_wrap(int i, int n, bool clamp)
 
 static uint32_t sample_level(const HostTex *tx, unsigned l, float u, float v)
 {
-    int w = 1 << tx->lw[l], h = 1 << tx->lh[l];
+    int w = MAX(tx->w >> l, 1), h = MAX(tx->h >> l, 1);
+    unsigned coord_w = tx->sample_w ? tx->sample_w : w;
+    unsigned coord_h = tx->sample_h ? tx->sample_h : h;
     const uint32_t *t = tx->texel + tx->off[l];
     bool cs = tx->clamp_s, ct = tx->clamp_t;
     int x0, y0, x1, y1, k;
@@ -2251,11 +2313,11 @@ static uint32_t sample_level(const HostTex *tx, unsigned l, float u, float v)
     if (!tx->linear) {
         /* exact texel-boundary ties go to the upper texel, consistently
          * (TEX_TIE_BIAS > the float spacing of u * w, ~4e-6 at 64) */
-        return t[tex_wrap((int)floorf(v * h + TEX_TIE_BIAS), h, ct) * w +
-                 tex_wrap((int)floorf(u * w + TEX_TIE_BIAS), w, cs)];
+        return t[tex_wrap((int)floorf(v * coord_h + TEX_TIE_BIAS), h, ct) * w +
+                 tex_wrap((int)floorf(u * coord_w + TEX_TIE_BIAS), w, cs)];
     }
-    fx = u * w - 0.5f;
-    fy = v * h - 0.5f;
+    fx = u * coord_w - 0.5f;
+    fy = v * coord_h - 0.5f;
     x0 = (int)floorf(fx);
     y0 = (int)floorf(fy);
     fx -= x0;
@@ -2578,6 +2640,10 @@ static HostTex *host_tex(MbxR *r, const uint32_t *core, HostTex *ht, int idx)
     }
     if (j == (uint32_t)idx && !ht[j].texel &&
         !load_tex(r, core, &r->texs[j], &ht[j])) {
+        if (getenv("NANO7_MBX_JOBS") && !(r->warned & (1ull << 6))) {
+            fprintf(stderr, "[nano7-mbxr] unreadable texture %08x %08x %08x\n",
+                    r->texs[j].w[0], r->texs[j].w[1], r->texs[j].w[2]);
+        }
         warn_once(r, 6, "texture at GPU VA 0x%08x unreadable",
                   (r->texs[j].w[1] & 0xffffff) << 7);
     }
@@ -2591,6 +2657,22 @@ void mbxr_render(MbxR *r, const uint32_t *core)
     HostTex *ht = NULL;
     uint32_t i, y;
 
+    if (getenv("NANO7_MBX_JOBS")) {
+        uint32_t first = 0, last = 0;
+
+        mmu_pa(core, target, &first);
+        if (W <= FB_MAX_W && H <= FB_MAX_H && stride >= W) {
+            mmu_pa(core, target + ((H - 1) * stride + W) * 4 - 1, &last);
+        }
+        fprintf(stderr, "[nano7-mbxr] t=%.6f job %" PRIu64
+                " triangles %u phys %08x..%08x regs",
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
+                r->frames + 1, r->ntri, first, last);
+        for (i = 0x64c; i <= 0x680; i += 4) {
+            fprintf(stderr, " %03x:%08x", i, core[i / 4]);
+        }
+        fputc('\n', stderr);
+    }
     if (!target || !stride || W > FB_MAX_W || H > FB_MAX_H || W > (int)stride) {
         warn_once(r, 5, "render job target 0x%08x not modeled", target);
         return;

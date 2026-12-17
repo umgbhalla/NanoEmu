@@ -11,14 +11,17 @@
 #include "exec/memory.h"
 
 /* state_dir: where save-state slots live; screens_dir: F12 screenshots */
-void nano7_ui_init(const char *state_dir, const char *screens_dir);
+void nano7_ui_init(const char *state_dir, const char *screens_dir,
+                   bool save_states);
 /* a RAM region to include in save states (name = file name) */
 void nano7_ui_add_ram(MemoryRegion *mr, const char *name);
 /* the panel frame changed (240x432 XRGB, stays valid) */
 void nano7_ui_frame(const uint32_t *frame);
+bool nano7_ui_frame_at_console(const uint32_t *frame);
 /* the panel's power (PMU reg 0x10: 0 while the iPod sleeps): off = the
  * screen is drawn black */
 void nano7_ui_set_display(bool on);
+void nano7_ui_wake_input(void);
 /* re-render the console (the usage HUD changed) */
 void nano7_ui_redraw(void);
 /* reload the boot state (F1); false if it was not saved yet */

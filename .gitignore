@@ -1,6 +1,26 @@
 # local data, never publish
 dumps/
 files-from-mac/
+/runs/*
+!/runs/retailos-working-v2/
+/runs/retailos-working-v2/*
+!/runs/retailos-working-v2/Start.command
+!/runs/retailos-working-v2/README.md
+!/runs/retailos-working-v2/FIXES.md
+!/runs/retailos-working-v2/accept.cjs
+!/runs/retailos-working-v2/accept.sh
+!/runs/retailos-working-v2/audit-guards.py
+!/runs/retailos-working-v2/boot.cjs
+!/runs/retailos-working-v2/nano.cjs
+!/runs/retailos-working-v2/package-fixed.sh
+!/runs/retailos-working-v2/reproduce-here.sh
+!/runs/retailos-working-v2/run-window.sh
+!/runs/retailos-working-v2/verify-spi.py
+!/runs/retailos-working-v2/verify-lcd.py
+!/runs/retailos-working-v2/verify-pmu.py
+!/runs/retailos-working-v2/view.cjs
+!/runs/retailos-working-v2/viewer.html
+/.venv/
 
 # build artifacts
 emulator/vendor/

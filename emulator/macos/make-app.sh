@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ "$(uname -s)" = "Darwin" ] || { echo "make-app.sh: macOS only" >&2; exit 1; }
-BIN="$HERE/build/qemu-system-arm"
+BIN="$HERE/vendor/qemu-9.1.2/build/qemu-system-arm"
 [ -x "$BIN" ] || { echo "make-app.sh: build first ($BIN missing)" >&2; exit 1; }
 
 APP="$OUT/NanoEmu.app"

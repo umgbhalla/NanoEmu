@@ -28,6 +28,7 @@ typedef struct Nano7RegfileOpts {
      * +0x0c = wake; status +0x14 (bit n off, bit n+10 settled) and the
      * request shadow +0x08 follow at once */
     bool pgate;
+    bool dram_retention;
 } Nano7RegfileOpts;
 
 void nano7_regfile_attach2(MemoryRegion *parent, const char *name,

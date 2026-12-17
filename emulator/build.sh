@@ -9,6 +9,7 @@ QEMU_DIR="$HERE/vendor/qemu-$QEMU_VER"
 TARBALL="$HERE/vendor/qemu-$QEMU_VER.tar.xz"
 URL="https://download.qemu.org/qemu-$QEMU_VER.tar.xz"
 SYSROOT="$HERE/sysroot"
+BUILD_DIR="$QEMU_DIR/build"
 
 mkdir -p "$HERE/vendor"
 
@@ -78,6 +79,7 @@ cp "$HERE/machine/hw/arm/nano7.c" "$HERE/machine/hw/arm/nano7_unimpl.c" \
    "$HERE/machine/hw/arm/nano7_hostpad.c" "$HERE/machine/hw/arm/nano7_hostpad.h" \
    "$HERE/machine/hw/arm/nano7_accel.c" "$HERE/machine/hw/arm/nano7_accel.h" \
    "$HERE/machine/hw/arm/nano7_skin.c" "$HERE/machine/hw/arm/nano7_skin.h" \
+   "$HERE/machine/hw/arm/nano7_bootdisk.c" "$HERE/machine/hw/arm/nano7_bootdisk.h" \
    "$HERE/machine/hw/arm/nano7_diskfs.c" "$HERE/machine/hw/arm/nano7_diskfs.h" \
    "$HERE/machine/hw/arm/nano7_macmenu.m" "$HERE/machine/hw/arm/nano7_macmenu.h" "$QEMU_DIR/hw/arm/"
 
@@ -99,7 +101,9 @@ grep -q "CONFIG_NANO7" "$QEMU_DIR/configs/devices/arm-softmmu/default.mak" || \
 # an already patched tree). darwin-poll-ns: sub-ms timers on hosts without
 # ppoll (macOS) - without it guest apps time out there (Session 66);
 # sdl-hidpi: the SDL window at native Retina density (exact integer zoom).
-for p in darwin-poll-ns sdl-hidpi; do
+# ppm-row-width: keep Pixman alignment bytes out of packed PPM rows.
+# cocoa-frame-snapshot: draw one coherent console frame on the AppKit thread.
+for p in darwin-poll-ns sdl-hidpi ppm-row-width cocoa-frame-snapshot; do
     pf="$HERE/machine/patches/$p.patch"
     if ! patch -d "$QEMU_DIR" -p1 -R --dry-run -s -f < "$pf" >/dev/null 2>&1; then
         echo "[build] applying $p.patch"
@@ -140,7 +144,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 CONF=(--target-list=arm-softmmu
       --disable-user --disable-docs --disable-guest-agent
-      --disable-slirp $SDLFLAG --disable-gtk --disable-opengl
+      --disable-slirp --disable-fuse $SDLFLAG --disable-gtk --disable-opengl
       --disable-virglrenderer --disable-xen --disable-kvm
       --disable-werror --audio-drv-list=$AUDIODRV $PYFLAG
       "--extra-cflags=-ffile-prefix-map=$HERE/=")
@@ -148,17 +152,17 @@ CONF=(--target-list=arm-softmmu
 # binary's assert / debug strings)
 # re-configure when the flags change (an existing build dir keeps its old
 # configuration otherwise)
-if [ ! -f "$HERE/build/build.ninja" ] || \
-   [ "$(cat "$HERE/build/.nano7-configure" 2>/dev/null)" != "${CONF[*]}" ]; then
+if [ ! -f "$BUILD_DIR/build.ninja" ] || \
+   [ "$(cat "$BUILD_DIR/.nano7-configure" 2>/dev/null)" != "${CONF[*]}" ]; then
     echo "[build] configuring"
-    mkdir -p "$HERE/build"
-    (cd "$HERE/build" && "$QEMU_DIR/configure" "${CONF[@]}")
-    echo "${CONF[*]}" > "$HERE/build/.nano7-configure"
+    mkdir -p "$BUILD_DIR"
+    (cd "$BUILD_DIR" && "$QEMU_DIR/configure" "${CONF[@]}")
+    echo "${CONF[*]}" > "$BUILD_DIR/.nano7-configure"
 fi
 
 JOBS=$(command -v nproc >/dev/null && nproc || sysctl -n hw.ncpu)
 echo "[build] building (ninja -j$JOBS qemu-system-arm)"
 # Only the emulator target: the bundled qtest suite mislinks against the
 # sysroot's static glib and is not needed here.
-ninja -C "$HERE/build" -j"$JOBS" qemu-system-arm
-echo "[build] done: $HERE/build/qemu-system-arm"
+ninja -C "$BUILD_DIR" -j"$JOBS" qemu-system-arm
+echo "[build] done: $BUILD_DIR/qemu-system-arm"

@@ -95,6 +95,7 @@ typedef struct Nano7TouchState {
     int last_px, last_py;               /* position of the last report */
     bool down;
     bool moved;
+    bool button_pending, button_down;
     uint64_t reports, fetches;
 } Nano7TouchState;
 
@@ -156,7 +157,9 @@ static void tp_queue(Nano7TouchState *s, uint8_t state, int px, int py)
     r = &s->q[(s->q_head + s->q_n++) % TP_QUEUE];
 fill:
     tp_fill(r, state, px, py);
-    if (s->reports++ < 64) {
+    /* Keep the endpoints for crash diagnosis. Avoid logging every move
+     * once the initial touch path has been exercised. */
+    if (s->reports++ < 64 || state != 4) {
         fprintf(stderr, "[nano7-touch] t=%.3f s %s at (%d, %d) raw (%d, %d)\n",
                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
                 state == 3 ? "down" : state == 4 ? "move" : "up", px, py,
@@ -337,7 +340,22 @@ static const MemoryRegionOps tp_ops = {
     .impl = { .min_access_size = 4, .max_access_size = 4 },
 };
 
-/* host mouse (absolute: VNC, GTK, SDL) -> touch reports */
+static void tp_pointer_button(Nano7TouchState *s, bool down)
+{
+    /* The front end can capture a press and its release for a drawn button. */
+    if (!s->down && nano7_ui_pointer_button(down)) {
+        return;
+    }
+    if (down != s->down) {
+        s->down = down;
+        tp_queue(s, down ? 3 : 5, s->px, s->py);
+        s->last_px = s->px;
+        s->last_py = s->py;
+        s->moved = false;
+    }
+}
+
+/* host absolute mouse -> touch reports */
 static void tp_input_event(DeviceState *dev, QemuConsole *src,
                            InputEvent *evt)
 {
@@ -365,19 +383,12 @@ static void tp_input_event(DeviceState *dev, QemuConsole *src,
         if (b->button != INPUT_BUTTON_LEFT) {
             break;
         }
-        /* not touching: the front end may take it (a button drawn on the
-         * device frame; that press's release comes here too) */
-        if (!s->down && nano7_ui_pointer_button(b->down)) {
-            break;
+        if (s->button_pending) {
+            tp_pointer_button(s, s->button_down);
         }
-        if (b->down == s->down) {
-            break;
-        }
-        s->down = b->down;
-        tp_queue(s, b->down ? 3 : 5, s->px, s->py);
-        s->last_px = s->px;
-        s->last_py = s->py;
-        s->moved = false;
+        /* Cocoa can send the edge before its absolute coordinates. */
+        s->button_pending = true;
+        s->button_down = b->down;
         break;
     }
     default:
@@ -389,6 +400,10 @@ static void tp_input_sync(DeviceState *dev)
 {
     Nano7TouchState *s = (Nano7TouchState *)dev;
 
+    if (s->button_pending) {
+        s->button_pending = false;
+        tp_pointer_button(s, s->button_down);
+    }
     if (s->down && s->moved &&
         (s->px != s->last_px || s->py != s->last_py)) {
         tp_queue(s, 4, s->px, s->py);

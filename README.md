@@ -1,173 +1,89 @@
-<p align="center">
-  <img src="assets/icon-256.png" width="112" alt="NanoEmu icon">
-</p>
+<p align="center"><img src="assets/icon-256.png" width="112" alt="NanoEmu icon"></p>
 
 <h1 align="center">NanoEmu</h1>
 
-<p align="center">An emulator for the iPod nano 7th generation (2012), built on QEMU.</p>
+<p align="center"><strong>The seventh-generation iPod nano, running its own software in a Mac window.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/tenspav/NanoEmu/releases/latest"><b>Download for macOS</b></a>
-  &nbsp;·&nbsp; <a href="#getting-started">Getting started</a>
-  &nbsp;·&nbsp; <a href="#controls">Controls</a>
-  &nbsp;·&nbsp; <a href="#documentation">Documentation</a>
+  <a href="#get-running">Get running</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#verification">Verification</a>
 </p>
 
-<p align="center">
-  <img src="docs/images/nanoemu-macos.png" width="560" alt="NanoEmu running on macOS, with the iPod on the left and the status panel on the right">
-</p>
+<p align="center"><img src="docs/images/nanoemu-macos.png" width="680" alt="NanoEmu displaying the iPod nano and its diagnostics panel on macOS"></p>
 
-NanoEmu runs the iPod's own software in a window on your computer. You tap the screen with the mouse, press the buttons from the keyboard and hear the sound through your speakers.
+NanoEmu models the 2012 iPod nano in QEMU. Tap and swipe through RetailOS with the Mac pointer, or use the buttons on the case. The native case follows [Apple’s mechanical drawing](https://web.archive.org/web/20121016070428id_/https://developer.apple.com/resources/cases/dimensions/iPod-nano-7th-gen-dimensions.pdf), with a 240 × 432 LCD and five clickable controls. The assisted launcher follows the Mac’s local time and wakes with Home, Sleep/Wake, or a click on the dark display.
 
-> **Before you download:** NanoEmu includes no Apple firmware. To run it you need an iPod nano 7G that can run homebrew apps, so you can capture its memory yourself. See [what you need](#what-you-need).
+**You need your own iPod data.** Bring a compatible capture from a seventh-generation nano you own. [Capture tools](probe/) and the [macOS guide](docs/MACOS.md) describe the prerequisites. Keep RAM, boot ROM, disk images, and logs from your device on your machine.
 
-## What works
+## Get running
 
-| | |
-|---|---|
-| **The iPod interface** | Home screen, Music, Settings and Bluetooth, with touch and all physical buttons |
-| **Sound** | MP3 playback through your computer |
-| **Music import** | Drop MP3 files on the window and add them to the emulated library |
-| **Homebrew** | Apps from your disk image, including a Game Boy Advance emulator |
-| **3D graphics** | The PowerVR MBX Lite GPU, reimplemented as [NanoGL](docs/NanoGL.md) |
-| **Bluetooth gamepads** | Pairing and input from an emulated HID gamepad |
-| **Emulator tools** | Save states, reset, pause, fast-forward, rotation, screenshots, clock profiles and a live status panel |
+### Resume a device snapshot
 
-Still in progress: H.264 video decoding, booting without a device capture, and a Windows version.
+Use the [upstream macOS release](https://github.com/tenspav/NanoEmu/releases/latest), or build the current source. The snapshot launcher reads `ram-full.bin`, `iram.bin`, `overlay.bin`, and `torn-map.bin` from `~/Library/Application Support/NanoEmu/snapshot/`. A matching `ipod-disk.dd` supplies apps and music. A capture needs resume files for its own layout. See the [macOS setup guide](docs/MACOS.md) before capturing or packaging.
 
-<table align="center">
-  <tr>
-    <td align="center"><img src="docs/images/home-page1.png" width="170" alt="Home screen"><br>Home screen</td>
-    <td align="center"><img src="docs/images/music-app-vnc.png" width="170" alt="Music app"><br>Music</td>
-    <td align="center"><img src="docs/images/gba-pokemon.png" width="170" alt="Game Boy Advance game"><br>Homebrew game</td>
-    <td align="center"><img src="docs/images/blocks-hud-blended.png" width="170" alt="3D game"><br>3D rendering</td>
-  </tr>
-</table>
+This workflow supports the existing NanoSync homebrew import flow when the device snapshot and disk include NanoSync. Choose **File > Import Music**, restart the guest, then open **NanoSync** and choose **Import**. [NanoSync documentation](apps/nanosync-gl/) · [NanoSync for a real iPod](docs/NANOSYNC-MAC.md)
 
-## Getting started
+### Boot RetailOS 39A10023
 
-### What you need
+The assisted boot starts RetailOS with a fresh data volume. It is the development path for transition capture, input tests, and the stability work in this fork. You need the matching local fixture described in the [RetailOS kit](runs/retailos-working-v2/README.md).
 
-- A Mac with macOS 12 or later. Linux works when [built from source](#build-from-source).
-- An iPod nano 7th generation that can run homebrew apps, used to make the capture.
-- The capture files: a snapshot of the iPod's memory and, optionally, a copy of its disk.
+On Apple silicon macOS:
 
-> **Current limitation:** the app ships the resume files made for the development capture (`emulator/fixups/snap6-*`). A capture from another device may need its own matching files. Setup is not yet plug and play.
-
-### 1. Install
-
-1. Download the `.dmg` from the [latest release](https://github.com/tenspav/NanoEmu/releases/latest). Pick the file ending in `-intel.dmg` for an Intel Mac, and the other one for Apple Silicon.
-2. Open it and drag **NanoEmu** to **Applications**.
-3. The app is not notarized, so macOS blocks the first launch. Right-click it and choose **Open**. On newer macOS versions, go to **System Settings > Privacy & Security** and click **Open Anyway**.
-
-### 2. Add your iPod data
-
-Capture the files with the apps in [`probe/`](probe/), then place them here:
-
-```
-~/Library/Application Support/NanoEmu/
-  snapshot/
-    ram-full.bin     required
-    iram.bin         required
-    overlay.bin      required
-    torn-map.bin     required
-  ipod-disk.dd       optional: your apps and music (needed for music import)
-  rsrc.img1          optional: interface images from the firmware
+```sh
+brew install pkg-config glib pixman sdl2 python@3.12 ninja node
+./emulator/build.sh
+cd runs/retailos-working-v2
+QEMU="$PWD/../../emulator/vendor/qemu-9.1.2/build/qemu-system-arm" ./run-window.sh
 ```
 
-Keep these files private. They are a copy of your own device.
+Choose **English (US)** and **Done** to reach Home. Put local files in the kit’s `Files/` folder before launch to copy them onto the guest FAT32 volume. RetailOS Music reads a synced media database. [File staging and media format](runs/retailos-working-v2/FIXES.md#add-files) · [iTunes sync notes](docs/research/itunes-sync.md)
 
-### 3. Open NanoEmu
-
-The iPod appears on its home screen. If the snapshot is missing, the app tells you and offers to open the right folder.
+The general QEMU model also builds on Linux. For the macOS app bundle, run `./emulator/macos/make-app.sh` after building. [Build requirements](emulator/README.md)
 
 ## Controls
 
-| iPod | Mouse | Keyboard |
-|---|---|---|
-| Touch screen | Click or drag | |
-| Home | Home button | `H` or `Esc` |
-| Sleep / Wake | Top button | `P` |
-| Play / Pause | Side button | `Space` |
-| Volume | Side buttons | `↑` `↓` |
+| iPod control | Native window | Keyboard |
+| --- | --- | --- |
+| Touch | Click or drag across the LCD | |
+| Home | Round front button | `H` |
+| Sleep/Wake | Top button | `P` |
+| Play/Pause | Middle side button | `Space` |
+| Volume | Upper and lower side buttons | Up and Down |
 
-| Emulator | Shortcut |
-|---|---|
-| Import music | `Cmd` `I` |
-| Save / load state | `Cmd` `S` / `Cmd` `L` |
-| Pause | `Cmd` `P` |
-| Reset | `Cmd` `R` |
-| Mute | `Shift` `Cmd` `M` |
-| Rotate | `Cmd` `T` |
-| Screenshot | `Cmd` `E` |
-| Change clock profile | `Cmd` `K` |
-| Show or hide the panel | `Cmd` `U` |
-| Full screen | `Ctrl` `Cmd` `F` |
+The snapshot launcher also has save states, screenshots, rotation, and an optional diagnostics panel. [Full shortcut list](docs/MACOS.md)
 
-All settings are described in the [macOS guide](docs/MACOS.md).
+## How it works
 
-## Add music
+- **RetailOS** runs on an emulated ARM processor with iPod-specific storage, I²C, touch, audio, and power devices. [Hardware map](docs/HARDWARE.md)
+- **NanoGL** implements the PowerVR MBX Lite path. RetailOS submits a job after programming its target. The LCD then latches completed transfers, retains pixels outside partial writes, and hands Cocoa a complete frame. [GPU implementation](docs/NanoGL.md)
+- **The assisted data disk** uses local sparse FAT32 storage and in-process block transfers. Display standby pauses the guest CPU while keeping host inputs available. [RetailOS fixes](runs/retailos-working-v2/FIXES.md)
+- **Audio** reaches QEMU through emulated I²S. The Mac launcher selects CoreAudio, and the backend has a byte-for-byte PCM test. [Playback and interface status](docs/research/interfaces-feasibility.md)
 
-### To the emulator
+## Verification
 
-This needs `ipod-disk.dd` in your data folder.
+The test runner uses QMP to drive the guest and check captures. A8 inspects every changed frame across Home exits and back swipes. On the latest verified build it passed **969 frames across 34 transition captures**. It flagged 128 of 472 frames from the original regression session.
 
-1. Choose **File > Import Music**, or drop MP3 files on the window.
-2. Wait for the iPod to restart.
-3. Open **Nanosync** on the home screen and tap **Import**.
-4. Open **Music** and play your songs.
+| Workload | Original guest seconds per wall second | Fixed guest seconds per wall second |
+| --- | ---: | ---: |
+| Home swipe | 0.768 | 0.999 |
+| Settings launch | 0.628 | 1.000 |
+| Music launch | 0.768 | 1.000 |
 
-### To a real iPod
-
-The Apple Silicon download also includes **NanoSync Mac**. Drop songs on it, connect the iPod by USB, click **Sync**, eject, then open **NanoSync** on the iPod and tap **Importar**. It requires the NanoSync app on the iPod. See the [NanoSync Mac guide](docs/NANOSYNC-MAC.md).
-
-## Build from source
-
-On macOS:
+The standalone stability run completed 15 minutes and 572 random gestures without a guest fault. The stock app test covers all eight icons in a fresh data volume. Audiobooks, iTunes U, and Voice Memos depend on synced content, existing recordings, or microphone detection. [Apple user guide](https://cdsassets.apple.com/live/6GJYWVAV/user/ma1624_ipod_nano_2015_user_guide.pdf#page=6)
 
 ```sh
-brew install pkg-config glib pixman sdl2 python@3.12 ninja
+cd runs/retailos-working-v2
+./accept.sh --apps      # boot and check all default Home icons
+./accept.sh --a8        # capture and validate transitions
+./accept.sh --soak      # seeded 15-minute stress test
 ```
 
-On macOS and Linux:
+See [test requirements and results](runs/retailos-working-v2/FIXES.md#verify), [interface feasibility](docs/research/interfaces-feasibility.md), and the [research index](docs/research/README.md) for open work on capture-free boot, microphone input, Bluetooth audio, and USB sync.
 
-```sh
-cd emulator
-./build.sh          # downloads QEMU 9.1.2 and builds the nano7 machine
-```
+## Credits
 
-Then, on macOS:
+NanoEmu began with [tenspav/NanoEmu](https://github.com/tenspav/NanoEmu) and builds on [QEMU](https://www.qemu.org/), [wInd3x](https://github.com/freemyipod/wInd3x), [S5Late](https://github.com/m-gsch/s5late), and the NanoApps and [freemyipod](https://github.com/freemyipod) communities. NanoGL also runs in [NanoOS](https://github.com/tenspav/NanoOS). The screenshot above is from the upstream snapshot launcher.
 
-```sh
-macos/make-app.sh   # creates emulator/dist/NanoEmu.app
-```
-
-To run from the command line, see the [macOS guide](docs/MACOS.md#4-without-the-app) and the [emulator notes](emulator/README.md).
-
-## Documentation
-
-| Document | Contents |
-|---|---|
-| [macOS guide](docs/MACOS.md) | Building, data folder, settings, controls |
-| [NanoSync Mac](docs/NANOSYNC-MAC.md) | Sending music to a real iPod |
-| [Hardware reference](docs/HARDWARE.md) | Chips, memory map and peripherals |
-| [NanoGL](docs/NanoGL.md) | GPU features and test coverage |
-| [Research notes](docs/research/README.md) | Reverse engineering notes and main findings |
-| [Capture tools](probe/) | Apps that run on the iPod |
-| [Changelog](CHANGELOG.md) | Changes in each version |
-
-NanoGL also runs outside the emulator, as the GPU driver in [NanoOS](https://github.com/tenspav/NanoOS).
-
-## Related projects
-
-- [iPod touch 1G in QEMU](https://devos50.github.io/blog/2022/ipod-touch-qemu/) by devos50
-- [qemu-ipod-nano](https://github.com/lemonjesus/qemu-ipod-nano), the iPod nano 3G in QEMU
-- [iPod classic 6G in QEMU](https://news.ycombinator.com/item?id=49611240)
-- [wInd3x](https://github.com/freemyipod/wInd3x) and [S5Late](https://github.com/m-gsch/s5late), nano 7G code execution research
-- [freemyipod](https://github.com/freemyipod), the iPod reverse engineering community
-
-## Credits and legal
-
-NanoEmu builds on the work of the wInd3x and NanoApps communities. [QEMU](https://www.qemu.org) is distributed under the GPLv2. The bundled NanoSync app is [GPL-3.0](apps/nanosync-gl/LICENSE), with [third-party notices](apps/nanosync-gl/THIRD_PARTY.md).
-
-This is independent research on hardware owned by the authors, not affiliated with Apple Inc. No Apple firmware is distributed. "iPod" is a trademark of Apple Inc.
+QEMU is GPLv2. NanoSync is [GPL-3.0](apps/nanosync-gl/LICENSE) with [third-party notices](apps/nanosync-gl/THIRD_PARTY.md). This is an independent project. iPod is a trademark of Apple Inc.

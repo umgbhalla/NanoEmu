@@ -118,6 +118,8 @@ typedef struct Nano7UiState {
     const uint32_t *frame;      /* the LCD's panel frame (240x432 XRGB) */
     const uint32_t *lcd;        /* the LCD frame even while dark */
     bool dark;                  /* panel powered off (iPod asleep) */
+    QEMUTimer *standby_timer;    /* retain normal sleep in assisted runs */
+    bool standby_held;
     uint32_t *out;              /* rendered console surface */
     int rot;                    /* clockwise degrees: 0, 90, 180, 270 */
     int zoom;                   /* 1..UI_ZOOM_MAX */
@@ -165,7 +167,7 @@ static void ui_set_paused(bool on)
          * would freeze VNC's key queue; guest time is frozen instead */
         qemu_clock_enable(QEMU_CLOCK_VIRTUAL, true);
         nano7_clock_set_speed(0);   /* no guest time passes while paused */
-    } else {
+    } else if (!ui->standby_held) {
         nano7_clock_set_speed(ui->ff_speed);
         resume_all_vcpus();
     }
@@ -370,6 +372,7 @@ static void ui_panel_info(Nano7PanelInfo *pi)
 
 static void ui_render_skin(void)
 {
+    DisplaySurface *replacement = NULL;
     int dw, dh, rw, rh, oy, cw, ch, z = ui->zoom, x, y;
     int pw, ph, w, h, dy;
     unsigned pressed = ui->capture == 1 && ui->held_btn < 32 ?
@@ -415,15 +418,10 @@ static void ui_render_skin(void)
     h = ch * z;
     dy = oy * z;
     if (w != ui->out_w || h != ui->out_h || !ui->out) {
-        uint32_t *old = ui->out;
-
-        ui->out = g_new0(uint32_t, w * h);
+        replacement = qemu_create_displaysurface(w, h);
+        ui->out = (uint32_t *)surface_data(replacement);
         ui->out_w = w;
         ui->out_h = h;
-        dpy_gfx_replace_surface(ui->con, qemu_create_displaysurface_from(
-                                    w, h, PIXMAN_x8r8g8b8, w * 4,
-                                    (uint8_t *)ui->out));
-        g_free(old);
         g_free(ui->canvas);
         ui->canvas = NULL;
     }
@@ -464,6 +462,9 @@ static void ui_render_skin(void)
     ui->skin_panel_pressed = panel_pressed;
     ui->skin_dark = !ui->frame;
     ui->skin_pi = pi;
+    if (replacement) {
+        dpy_gfx_replace_surface(ui->con, replacement);
+    }
     dpy_gfx_update_full(ui->con);
 }
 
@@ -478,6 +479,7 @@ static void ui_render(void)
 
 static void ui_render_panel(void)
 {
+    DisplaySurface *replacement = NULL;
     int lw = (ui->rot % 180) ? NANO7_LCD_H : NANO7_LCD_W;   /* rotated */
     int lh = (ui->rot % 180) ? NANO7_LCD_W : NANO7_LCD_H;
     int hh = nano7_hud_on() ? NANO7_HUD_ROWS : 0;           /* HUD strip */
@@ -486,15 +488,10 @@ static void ui_render_panel(void)
     ui->skin_valid = false;
 
     if (w != ui->out_w || h != ui->out_h || !ui->out) {
-        uint32_t *old = ui->out;
-
-        ui->out = g_new0(uint32_t, w * h);
+        replacement = qemu_create_displaysurface(w, h);
+        ui->out = (uint32_t *)surface_data(replacement);
         ui->out_w = w;
         ui->out_h = h;
-        dpy_gfx_replace_surface(ui->con, qemu_create_displaysurface_from(
-                                    w, h, PIXMAN_x8r8g8b8, w * 4,
-                                    (uint8_t *)ui->out));
-        g_free(old);
     }
     if (hh) {
         g_autofree uint32_t *strip = g_new(uint32_t, lw * hh);
@@ -536,6 +533,9 @@ static void ui_render_panel(void)
             row[x] = ui->frame ? ui->frame[sy * NANO7_LCD_W + sx] : 0;
         }
     }
+    if (replacement) {
+        dpy_gfx_replace_surface(ui->con, replacement);
+    }
     dpy_gfx_update_full(ui->con);
 }
 
@@ -549,11 +549,77 @@ void nano7_ui_frame(const uint32_t *frame)
     }
 }
 
+/* In the unscaled acceptance console, compare the surface actually handed
+ * to QEMU's display listeners against the panel frame. */
+bool nano7_ui_frame_at_console(const uint32_t *frame)
+{
+    DisplaySurface *surface;
+    const uint32_t *pixels;
+    unsigned i;
+
+    if (!ui || ui->dark || ui->out_w != NANO7_LCD_W ||
+        ui->out_h != NANO7_LCD_H) {
+        return false;
+    }
+    surface = qemu_console_surface(ui->con);
+    if (!surface || surface_stride(surface) != NANO7_LCD_W * 4) {
+        return false;
+    }
+    pixels = (const uint32_t *)surface_data(surface);
+    for (i = 0; i < NANO7_LCD_W * NANO7_LCD_H; i++) {
+        if ((pixels[i] ^ frame[i]) & 0xffffff) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void ui_hold_standby(void *opaque)
+{
+    if (ui->dark) {
+        CPUState *cpu;
+
+        ui->standby_held = true;
+        nano7_clock_set_speed(0);
+        /* Do not let guest delay loops spin against a frozen timer. Keep
+         * the main loop and input timers running so a button can wake it. */
+        CPU_FOREACH(cpu) {
+            cpu_pause(cpu);
+        }
+        fprintf(stderr, "[nano7-ui] display standby held\n");
+    }
+}
+
+void nano7_ui_wake_input(void)
+{
+    if (!ui || !ui->standby_timer) {
+        return;
+    }
+    timer_del(ui->standby_timer);
+    if (ui->standby_held) {
+        ui->standby_held = false;
+        if (!ui->paused) {
+            nano7_clock_set_speed(ui->ff_speed);
+            resume_all_vcpus();
+        }
+        fprintf(stderr, "[nano7-ui] display standby released\n");
+    }
+}
+
 void nano7_ui_set_display(bool on)
 {
     if (ui && ui->dark == on) {
         ui->dark = !on;
         ui->frame = on ? ui->lcd : NULL;
+        if (on) {
+            nano7_ui_wake_input();
+        } else if (ui->standby_timer && ui->lcd) {
+            /* Let the guest finish switching off the panel. Stop advancing
+             * its clock before the later PMU power-off sequence, whose
+             * hardware restart is unavailable to the assisted boot. */
+            timer_mod(ui->standby_timer,
+                      qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 250);
+        }
         fprintf(stderr, "[nano7-ui] display %s\n", on ? "on" : "off");
         ui_render();
     }
@@ -604,9 +670,9 @@ static void ui_map_skin(int64_t u, int64_t v, int64_t range, int *px, int *py)
  * press that began off the screen), false = it is a touch */
 bool nano7_ui_pointer_button(bool down)
 {
-    int px, py, hit;
+    int px, py, hit = NANO7_SKIN_SCREEN;
 
-    if (!ui || !ui->skin) {
+    if (!ui) {
         return false;
     }
     if (!down) {
@@ -621,7 +687,7 @@ bool nano7_ui_pointer_button(bool down)
         }
         return c != 0;
     }
-    if (ui->ptr_panel) {
+    if (ui->skin && ui->ptr_panel) {
         hit = nano7_skin_panel_hit(ui->pan_x, ui->pan_y);
         fprintf(stderr, "[nano7-ui] panel press at (%.0f, %.0f) -> %d\n",
                 ui->pan_x, ui->pan_y, hit);
@@ -648,12 +714,15 @@ bool nano7_ui_pointer_button(bool down)
             ui_render();
             return true;
         }
-    } else {
+    } else if (ui->skin) {
         hit = nano7_skin_hit(ui->ptr_x, ui->ptr_y, &px, &py);
     }
     if (hit == NANO7_SKIN_SCREEN) {
-        ui->capture = 0;
-        return false;
+        if (!ui->dark || !ui->standby_timer) {
+            ui->capture = 0;
+            return false;
+        }
+        hit = NANO7_BTN_HOME;
     }
     if (hit == NANO7_SKIN_NONE) {
         ui->capture = 2;
@@ -844,6 +913,11 @@ static void ui_bh(void *opaque)
 
 static void ui_request(UiAction a)
 {
+    if (!ui->state_dir && (a == UI_SAVE || a == UI_LOAD || a == UI_RESET)) {
+        fprintf(stderr, "[nano7-ui] save state unavailable with the "
+                "assisted block image\n");
+        return;
+    }
     ui->pending = a;
     qemu_bh_schedule(ui->bh);
 }
@@ -923,7 +997,7 @@ static void ui_fkey(int qcode)
         break;
     case Q_KEY_CODE_F6:
         ui->ff_speed = ui->ff_speed >= 4 ? 1 : ui->ff_speed * 2;
-        if (!ui->paused) {
+        if (!ui->paused && !ui->standby_held) {
             nano7_clock_set_speed(ui->ff_speed);
         }
         fprintf(stderr, "[nano7-ui] speed %dx\n", ui->ff_speed);
@@ -979,7 +1053,7 @@ static void ui_cmd_run(int cmd, int arg)
         break;
     case NANO7_UI_SPEED:
         ui->ff_speed = arg == 2 || arg == 4 ? arg : 1;
-        if (!ui->paused) {
+        if (!ui->paused && !ui->standby_held) {
             nano7_clock_set_speed(ui->ff_speed);
         }
         fprintf(stderr, "[nano7-ui] speed %dx\n", ui->ff_speed);
@@ -1130,7 +1204,7 @@ static void ui_key_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         return;
     }
     if (qcode == Q_KEY_CODE_TAB) {      /* hold to fast-forward */
-        if (ui->paused) {
+        if (ui->paused || ui->standby_held) {
             return;
         }
         nano7_clock_set_speed(key->down ? 4 : ui->ff_speed);
@@ -1150,12 +1224,13 @@ static const QemuInputHandler ui_key_handler = {
     .event = ui_key_event,
 };
 
-void nano7_ui_init(const char *state_dir, const char *screens_dir)
+void nano7_ui_init(const char *state_dir, const char *screens_dir,
+                   bool save_states)
 {
     QemuInputHandlerState *hs;
 
     ui = g_new0(Nano7UiState, 1);
-    ui->state_dir = g_strdup(state_dir ? state_dir : "state");
+    ui->state_dir = save_states ? g_strdup(state_dir ? state_dir : "state") : NULL;
     ui->screens_dir = g_strdup(screens_dir ? screens_dir : "screens");
     ui->bh = qemu_bh_new(ui_bh, NULL);
     ui->zoom = getenv("NANO7_ZOOM") ? atoi(getenv("NANO7_ZOOM")) : 1;
@@ -1165,6 +1240,9 @@ void nano7_ui_init(const char *state_dir, const char *screens_dir)
     qemu_mutex_init(&ui_cmd_lock);
     ui_cmd_bh = qemu_bh_new(ui_cmd_bh_fn, NULL);
     ui_tap_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, ui_tap_release, NULL);
+    if (!save_states && g_strcmp0(getenv("NANO7_HOLD_STANDBY"), "1") == 0) {
+        ui->standby_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, ui_hold_standby, NULL);
+    }
 #ifdef CONFIG_DARWIN
     nano7_macmenu_init();       /* native menu bar once SDL is up */
 #endif
@@ -1172,7 +1250,9 @@ void nano7_ui_init(const char *state_dir, const char *screens_dir)
     ui->con = graphic_console_init(NULL, 0, &ui_gfx_ops, ui);
     nano7_hud_init();           /* NANO7_HUD=1 (run.sh --hud) */
     ui_render();                /* black 240x432 until the first frame */
-    ui->vmse = qemu_add_vm_change_state_handler(ui_vm_state, NULL);
+    if (save_states) {
+        ui->vmse = qemu_add_vm_change_state_handler(ui_vm_state, NULL);
+    }
     hs = qemu_input_handler_register(NULL, &ui_key_handler);
     qemu_input_handler_activate(hs);
 }

@@ -3,13 +3,9 @@
  * (slate glass front, aluminium edge) with its physical buttons, drawn for
  * the desktop front end (nano7_ui.c, NANO7_FRAME=1 / run.sh --frame).
  *
- * Geometry in LCD-pixel units (the 2.5" 240x432 panel is 202 ppi, so one
- * unit = 0.126 mm): body 39.6 x 76.5 mm = 314 x 607 units, corner radius
- * 44; screen inset 37 units at the sides, 66 from the top; the Home button
- * (54 units across) centred in the bottom bezel; Sleep/Wake on the top edge
- * towards the right, Volume + / Play-Pause / Volume - on the left edge, as
- * on the real device. The buttons are drawn proud of the body so they can
- * be clicked; small glyphs on the background name them.
+ * Front geometry from Apple's iPod nano, 7th gen. mechanical drawing
+ * (2012-08-12). Convert millimetres at the drawing's 30.2 mm LCD width so
+ * the 240 x 432 guest surface stays at integer pixel scale.
  *
  * Everything is drawn at the target zoom (no upscaled bitmap): shapes are
  * signed-distance functions with one pixel of antialiasing, glyphs are
@@ -26,24 +22,31 @@
 
 #define LCD_W       240
 #define LCD_H       432
-/* compact body (thin bezels) so the whole window fits a 13" screen at
- * 1.5x: 536 units tall = 804 points */
+#define PX(mm)      ((mm) * LCD_W / 30.2)
 #define PAD_X       26.0                /* canvas margin left / right */
-#define PAD_Y       14.0                /* canvas margin top / bottom */
-#define BODY_W      268.0
-#define BODY_H      508.0
-#define BODY_R      36.0
-#define EDGE        3.0                 /* aluminium band around the glass */
-#define SCR_X       (PAD_X + 14.0)
-#define SCR_Y       (PAD_Y + 26.0)
-#define HOME_CX     (PAD_X + BODY_W / 2)
-#define HOME_CY     (SCR_Y + LCD_H + (BODY_H - 26.0 - LCD_H) / 2)
-#define HOME_R      20.0
-#define BTN_OUT     5.5                 /* how far a button stands proud */
+#define PAD_Y       18.0                /* canvas margin top / bottom */
+#define BODY_W      PX(39.58)
+#define BODY_H      PX(76.48)
+#define BODY_R      PX(0.35)
+#define GLASS_X     (PAD_X + PX(1.88))
+#define GLASS_Y     (PAD_Y + PX(2.29))
+#define GLASS_W     PX(35.82)
+#define GLASS_H     PX(71.91)
+#define GLASS_R     PX(3.1)             /* spline corner extent */
+#define SCR_X       ((int)(PAD_X + PX(4.67) + 0.5))
+#define SCR_Y       ((int)(PAD_Y + PX(76.48 - 54.4 - 16.50) + 0.5))
+#define HOME_CX     (PAD_X + PX(19.79))
+#define HOME_CY     (PAD_Y + PX(76.48 - 9.19))
+#define HOME_R      PX(9.0 / 2)
+#define ROCKER_TOP  5.96
+#define ROCKER_END  (ROCKER_TOP + 28.12)
+/* Boundaries measured against the 28.12 mm dimension in the left-side view. */
+#define PLAY_START  13.52
+#define PLAY_END    26.53
 
 #define C_BG        0x1d1e21
-#define C_EDGE_TOP  0xa9adb3
-#define C_EDGE_BOT  0x7b7f86
+#define C_EDGE_TOP  0x74777e
+#define C_EDGE_BOT  0x494c53
 #define C_GLASS     0x111215
 #define C_GLASS_HI  0x1c1d21
 #define C_BTN       0x9a9ea5
@@ -62,11 +65,14 @@ typedef struct SkinBtn {
 
 /* side and top buttons; their inner half hides under the body */
 static const SkinBtn skin_btns[] = {
-    { NANO7_BTN_POWER,   PAD_X + 186, PAD_Y - BTN_OUT, PAD_X + 236,
-      PAD_Y + 6 },
-    { NANO7_BTN_VOLUP,   PAD_X - BTN_OUT, PAD_Y + 100, PAD_X + 6, PAD_Y + 150 },
-    { NANO7_BTN_PLAY,    PAD_X - BTN_OUT, PAD_Y + 166, PAD_X + 6, PAD_Y + 196 },
-    { NANO7_BTN_VOLDOWN, PAD_X - BTN_OUT, PAD_Y + 212, PAD_X + 6, PAD_Y + 262 },
+    { NANO7_BTN_POWER, PAD_X + BODY_W - PX(1.33 + 8.10), PAD_Y - PX(0.50),
+      PAD_X + BODY_W - PX(1.33), PAD_Y + 3 },
+    { NANO7_BTN_VOLUP, PAD_X - PX(0.20), PAD_Y + PX(ROCKER_TOP),
+      PAD_X + 3, PAD_Y + PX(PLAY_START) },
+    { NANO7_BTN_PLAY, PAD_X - PX(0.10), PAD_Y + PX(PLAY_START),
+      PAD_X + 3, PAD_Y + PX(PLAY_END) },
+    { NANO7_BTN_VOLDOWN, PAD_X - PX(0.20), PAD_Y + PX(PLAY_END),
+      PAD_X + 3, PAD_Y + PX(ROCKER_END) },
 };
 
 static struct {
@@ -77,8 +83,8 @@ static struct {
 
 void nano7_skin_size(int *w, int *h)
 {
-    *w = (int)(BODY_W + 2 * PAD_X);
-    *h = (int)(BODY_H + 2 * PAD_Y);
+    *w = (int)ceil(BODY_W + 2 * PAD_X);
+    *h = (int)ceil(BODY_H + 2 * PAD_Y);
 }
 
 /* ------------------------------------------------------------ drawing --- */
@@ -202,24 +208,6 @@ static void ring(uint32_t *buf, int w, int h, int z, double cx, double cy,
           ring_color);
 }
 
-/* hollow rounded square of stroke t (the Home button's icon) */
-typedef struct RRStroke {
-    double x0, y0, x1, y1, r, t;
-    uint32_t c;
-} RRStroke;
-
-static double rrs_sd(double x, double y, const void *arg)
-{
-    const RRStroke *q = arg;
-
-    return fabs(sd_rrect(x, y, q->x0, q->y0, q->x1, q->y1, q->r)) - q->t / 2;
-}
-
-static uint32_t rrs_color(double x, double y, const void *arg)
-{
-    return ((const RRStroke *)arg)->c;
-}
-
 /* filled triangle (play glyph), 4x4 supersampled */
 static void triangle(uint32_t *buf, int w, int h, int z, const double v[6],
                      uint32_t c)
@@ -310,7 +298,6 @@ static void glyph(uint32_t *buf, int w, int h, int z, int id, bool down)
 static void draw_layer(uint32_t *buf, int z, int w, int h, unsigned pressed)
 {
     double bx0 = PAD_X, by0 = PAD_Y, bx1 = PAD_X + BODY_W, by1 = PAD_Y + BODY_H;
-    RRStroke icon;
     unsigned i;
     int k;
 
@@ -323,13 +310,13 @@ static void draw_layer(uint32_t *buf, int z, int w, int h, unsigned pressed)
         bool down = pressed & (1u << b->id);
         uint32_t c = down ? C_BTN_DOWN : C_BTN;
 
-        rrect(buf, w, h, z, b->x0, b->y0, b->x1, b->y1, 3, c, mix(c, 0, 0.25));
+        rrect(buf, w, h, z, b->x0, b->y0, b->x1, b->y1, 2, c, mix(c, 0, 0.25));
         glyph(buf, w, h, z, b->id, down);
     }
     /* aluminium edge, then the glass front */
     rrect(buf, w, h, z, bx0, by0, bx1, by1, BODY_R, C_EDGE_TOP, C_EDGE_BOT);
-    rrect(buf, w, h, z, bx0 + EDGE, by0 + EDGE, bx1 - EDGE, by1 - EDGE,
-          BODY_R - EDGE, C_GLASS_HI, C_GLASS);
+    rrect(buf, w, h, z, GLASS_X, GLASS_Y, GLASS_X + GLASS_W,
+          GLASS_Y + GLASS_H, GLASS_R, C_GLASS_HI, C_GLASS);
     /* screen opening (black until the first frame) */
     rrect(buf, w, h, z, SCR_X - 1, SCR_Y - 1, SCR_X + LCD_W + 1,
           SCR_Y + LCD_H + 1, 1.5, 0x000000, 0x000000);
@@ -337,10 +324,7 @@ static void draw_layer(uint32_t *buf, int z, int w, int h, unsigned pressed)
     ring(buf, w, h, z, HOME_CX, HOME_CY, HOME_R, 0,
          pressed & (1u << NANO7_BTN_HOME) ? C_HOME_DOWN : C_HOME);
     ring(buf, w, h, z, HOME_CX, HOME_CY, HOME_R, 1.4, C_HOME_RING);
-    icon = (RRStroke){ HOME_CX - 7.5, HOME_CY - 7.5, HOME_CX + 7.5,
-                       HOME_CY + 7.5, 3.5, 1.4, C_HOME_ICON };
-    paint(buf, w, h, z, icon.x0 - 2, icon.y0 - 2, icon.x1 + 2, icon.y1 + 2,
-          rrs_sd, &icon, rrs_color);
+    ring(buf, w, h, z, HOME_CX, HOME_CY, PX(1.9), 1.4, C_HOME_ICON);
 }
 
 void nano7_skin_draw(uint32_t *buf, int z, const uint32_t *lcd,
@@ -396,10 +380,12 @@ int nano7_skin_hit(double x, double y, int *px, int *py)
     for (i = 0; i < ARRAY_SIZE(skin_btns); i++) {   /* generous margins */
         const SkinBtn *b = &skin_btns[i];
         bool top = b->id == NANO7_BTN_POWER;
-        double mx = top ? 4 : 16, my = top ? 16 : 4;
+        double left = b->x0 - (top ? 12 : 22);
+        double above = b->y0 - (top ? 16 : b->id == NANO7_BTN_VOLUP ? 5 : 0);
+        double below = b->y1 + (top ? 10 : b->id == NANO7_BTN_VOLDOWN ? 5 : 0);
 
-        if (x >= b->x0 - mx && x < b->x1 + (top ? mx : 10) &&
-            y >= b->y0 - my && y < b->y1 + (top ? 10 : my)) {
+        if (x >= left && x < b->x1 + (top ? 5 : 10) &&
+            y >= above && y < below) {
             return b->id;
         }
     }

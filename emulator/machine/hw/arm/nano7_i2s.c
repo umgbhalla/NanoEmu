@@ -65,6 +65,7 @@ typedef struct Nano7I2sState {
     /* host audio */
     QEMUSoundCard card;
     SWVoiceOut *voice;
+    bool voice_active;
     bool muted;                 /* host audio muted (menu) */
     uint8_t *ring;
     unsigned ring_rd, ring_fill;
@@ -159,6 +160,9 @@ static void i2s_audio_cb(void *opaque, int avail)
     } else if (s->primed && now - s->dry_since > I2S_STOP_MS) {
         s->primed = false;
         s->underruns++;
+        AUD_set_active_out(s->voice, false);
+        s->voice_active = false;
+        return;
     }
     if (!s->primed) {
         if (s->ring_fill < (uint64_t)s->rate * 4 * I2S_PRIME_MS / 1000) {
@@ -187,10 +191,13 @@ static void i2s_open_voice(Nano7I2sState *s)
         .endianness = 0,
     };
 
+    if (s->voice_active) {
+        AUD_set_active_out(s->voice, false);
+        s->voice_active = false;
+    }
     s->voice = AUD_open_out(&s->card, s->voice, "nano7.i2s0", s, i2s_audio_cb,
                             &as);
     if (s->voice) {
-        AUD_set_active_out(s->voice, 1);
         AUD_set_volume_out(s->voice, s->muted, 255, 255);
     }
     s->ring_rd = s->ring_fill = 0;
@@ -290,6 +297,13 @@ static void i2s_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
             if (s->buf_len == I2S_BUF) {
                 i2s_flush(s);
             }
+        }
+        /* An active empty voice starts QEMU's virtual audio timer before
+         * assisted RetailOS can boot. Start only once PCM is queued. */
+        if (s->voice && !s->voice_active &&
+            s->ring_fill >= (uint64_t)s->rate * 4 * I2S_PRIME_MS / 1000) {
+            s->voice_active = true;
+            AUD_set_active_out(s->voice, true);
         }
         if (size == 2) {                /* track the level of real audio */
             int smp = abs((int16_t)v);
