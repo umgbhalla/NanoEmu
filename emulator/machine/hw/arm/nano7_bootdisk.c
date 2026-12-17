@@ -20,6 +20,7 @@
 typedef struct Nano7BootDisk {
     MemoryRegion io;
     int fd;
+    bool trace;
     uint32_t sectors;
     uint32_t lba, count, addr, status;
     uint64_t reads, writes, bytes;
@@ -65,6 +66,10 @@ static uint32_t bootdisk_command(Nano7BootDisk *s, uint32_t command)
     }
     if (!bytes) {
         return 0;
+    }
+    if (s->trace) {
+        fprintf(stderr, "[nano7-bootdisk] %s lba=0x%08" PRIx32 " count=%" PRIu32 "\n",
+                command == 2 ? "read" : "write", s->lba, s->count);
     }
     page = g_malloc(bytes);
     if (command == 2) {
@@ -131,6 +136,7 @@ void nano7_bootdisk_attach(MemoryRegion *parent, const char *image)
         exit(EXIT_FAILURE);
     }
     s->sectors = st.st_size / SECTOR_BYTES;
+    s->trace = getenv("NANO7_BOOTDISK_TRACE") != NULL;
     bootdisk_singleton = s;
     atexit(bootdisk_report);
     memory_region_init_io(&s->io, NULL, &bootdisk_ops, s, "nano7.bootdisk", 16);

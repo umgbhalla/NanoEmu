@@ -58,3 +58,24 @@ void calcHashAB(uint8_t* target, const uint8_t* sha1, const uint8_t* uuid, const
     target[i + 2] = source < HASHAB_RANDOM_SIZE ? rnd_bytes[source] : (uint8_t)(stage2_output[source - HASHAB_RANDOM_SIZE] * 0x2d);
   }
 }
+
+int verifyHashAB(const uint8_t signature[57], const uint8_t sha1[20], const uint8_t uuid[8]) {
+  uint8_t random[HASHAB_RANDOM_SIZE];
+  uint8_t calculated[HASHAB_SIGNATURE_SIZE];
+  uint8_t difference = 0;
+
+  if (signature[0] != 3 || signature[1] != 0) {
+    return 0;
+  }
+  for (size_t i = 0; i < HASHAB_SIGNATURE_SIZE - 2; i++) {
+    size_t source = permutation_56[i];
+    if (source < HASHAB_RANDOM_SIZE) {
+      random[source] = signature[i + 2];
+    }
+  }
+  calcHashAB(calculated, sha1, uuid, random);
+  for (size_t i = 0; i < HASHAB_SIGNATURE_SIZE; i++) {
+    difference |= calculated[i] ^ signature[i];
+  }
+  return difference == 0;
+}

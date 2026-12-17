@@ -667,7 +667,8 @@ static int ph_lib(ns_t *s) {
         s->lo = s->wbase; s->cdb_in = lo_alloc(s, s->cdb_in_len + 16);
         if (!s->cdb_in || s->os->read_all(DBF[IDX_CDB].path, s->cdb_in, s->cdb_in_len) != s->cdb_in_len) { s->lib_ok = 0; set_msg(s, "Could not read the iTunesCDB (memory?)", 0); s->ph = NS_P_TAGS; s->sub = 0; s->sub2 = 0; return 1; }
         mdb_sha1(s->cdb_in, s->cdb_in_len, s->orig[IDX_CDB].sha);
-        if (!mdb_cdb_verify(s->cdb_in, s->cdb_in_len, GUID)) {
+        if (!mdb_cdb_verify(s->cdb_in, s->cdb_in_len, GUID) &&
+            !mdb_cdb_verify_legacy(s->cdb_in, s->cdb_in_len, GUID)) {
             s->lib_ok = 0; set_msg(s, "iTunesCDB: invalid HashAB signature. Import blocked", "Nothing will be written."); lg(s, "HASHAB", "invalid: refused", 0xFFFFFFFFu);
             s->ph = NS_P_TAGS; s->sub = 0; s->sub2 = 0; return 1;
         }
