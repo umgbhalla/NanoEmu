@@ -43,7 +43,13 @@ the same scale. The panel origin is rounded to a whole pixel for the
 
 The Play/Pause boundaries are measured from the drawing's left elevation.
 The desktop adds pointer hit margins and labels outside the aluminum.
-[Apple engineering drawing (archived Apple PDF)](https://web.archive.org/web/20131001000000id_/http://developer.apple.com/resources/cases/dimensions/iPod-nano-7th-gen-dimensions.pdf)
+[Apple engineering drawing (archived Apple PDF)](https://web.archive.org/web/20121016070428id_/https://developer.apple.com/resources/cases/dimensions/iPod-nano-7th-gen-dimensions.pdf)
+
+A live capture on the Retina display showed one uniform 2 × 2 block for
+each of the 103,680 guest pixels. The Cocoa capture and QMP framebuffer
+agreed within three levels per eight-bit color channel after ColorSync
+conversion to sRGB. The render samples digital pixels. Physical subpixel
+optics, backlight diffusion and cover glass are outside the model.
 
 Node.js 22 or later and the three private inputs are required. The launcher
 looks alongside itself for `NanoInspector-39A10023-SDRAM-32MiB.bin`,
