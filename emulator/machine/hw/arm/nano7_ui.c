@@ -167,8 +167,8 @@ static void ui_set_paused(bool on)
          * would freeze VNC's key queue; guest time is frozen instead */
         qemu_clock_enable(QEMU_CLOCK_VIRTUAL, true);
         nano7_clock_set_speed(0);   /* no guest time passes while paused */
-    } else {
-        nano7_clock_set_speed(ui->standby_held ? 0 : ui->ff_speed);
+    } else if (!ui->standby_held) {
+        nano7_clock_set_speed(ui->ff_speed);
         resume_all_vcpus();
     }
     ui->paused = on;
@@ -577,8 +577,15 @@ bool nano7_ui_frame_at_console(const uint32_t *frame)
 static void ui_hold_standby(void *opaque)
 {
     if (ui->dark) {
+        CPUState *cpu;
+
         ui->standby_held = true;
         nano7_clock_set_speed(0);
+        /* Do not let guest delay loops spin against a frozen timer. Keep
+         * the main loop and input timers running so a button can wake it. */
+        CPU_FOREACH(cpu) {
+            cpu_pause(cpu);
+        }
         fprintf(stderr, "[nano7-ui] display standby held\n");
     }
 }
@@ -593,6 +600,7 @@ void nano7_ui_wake_input(void)
         ui->standby_held = false;
         if (!ui->paused) {
             nano7_clock_set_speed(ui->ff_speed);
+            resume_all_vcpus();
         }
         fprintf(stderr, "[nano7-ui] display standby released\n");
     }
