@@ -103,6 +103,7 @@ reproduction before assigning their register layout.
 ./accept.sh --clock
 ./accept.sh --controls
 ./accept.sh --wake
+./accept.sh --home-triple
 ./accept.sh --soak
 ./accept.sh --baseline
 ./accept.sh --speed
@@ -125,8 +126,9 @@ separate visual detector or hardware reference. Each run prints and writes
 its evidence path and produces an `accept-out/.../summary.json`.
 
 `--wake` leaves the dark guest in retained standby for two wall minutes
-before sending a click. `NANO7_HOLD_STANDBY=0` exposes the unassisted
-PMU power-off path for research.
+before sending a click. `--home-triple` checks that a rapid Home sequence
+reaches the restored RetailOS handler and then opens Music.
+`NANO7_HOLD_STANDBY=0` exposes the unassisted PMU power-off path for research.
 
 | Probe | Original guest / wall seconds | Fixed guest / wall seconds |
 | --- | ---: | ---: |
