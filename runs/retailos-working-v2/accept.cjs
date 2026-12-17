@@ -26,7 +26,7 @@ if (process.argv[2] === '--check-frames') {
 const here = __dirname;
 const options = new Set(process.argv.slice(2));
 for (const option of options) {
-  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls', '--wake', '--soak'].includes(option)) {
+  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls', '--wake', '--soak', '--home-triple'].includes(option)) {
     throw Error(`Unknown option ${option}`);
   }
 }
@@ -36,6 +36,7 @@ const clockOnly = options.has('--clock');
 const controlsOnly = options.has('--controls');
 const wakeOnly = options.has('--wake');
 const soakOnly = options.has('--soak');
+const homeTripleOnly = options.has('--home-triple');
 const suite = options.size ? 'focused' : 'full';
 const root = path.join(here, 'accept-out');
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -79,6 +80,7 @@ const env = {
   ICOUNT: process.env.ICOUNT || (baseline ? 'shift=0,sleep=on' : 'off'),
 };
 delete env.NANO7_HUD;
+if (homeTripleOnly) env.PTS = [env.PTS, '8241750'].filter(Boolean).join(',');
 if (!baseline) {
   if (!speedOnly) env.NANO7_LCD_AUDIT = '1';
   env.NANO7_LCD_BRIDGE_ONLY = '1';
@@ -99,6 +101,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => boot.kill('SIGTERM'));
 }
 let run, nano, finished, fault, lastPresent = 0, dark = false, standbyHeld = false;
+let homeTripleHandled = false;
 let nextPrune = 512, retainFrames = false;
 let logTail = '';
 const frameFile = i => 'screen-' + String(i).padStart(7, '0') + '.ppm';
@@ -116,6 +119,7 @@ function logBytes(bytes) {
     // sleep. Only PMU panel power changes blank and unblank the console.
     if (line === '[nano7-ui] display off') dark = true;
     if (line === '[nano7-ui] display on') dark = false;
+    if (line === 'RetailOS entered the restored Home triple-click handler') homeTripleHandled = true;
     if (/display standby held/.test(line)) standbyHeld = true;
     if (/display standby released/.test(line)) standbyHeld = false;
     const p = /present (\d+) (\w+) TE (\d+) region (.+)/.exec(line);
@@ -594,6 +598,21 @@ async function testSoak() {
 async function main() {
   await test('A1', initialize);
   if (!nano || cases.A1.status !== 'PASS') return;
+  if (homeTripleOnly) {
+    await test('Home-triple', async () => {
+      await goHome();
+      await sleep(800);
+      for (let press = 0; press < 3; press++) {
+        await nano.key('h', 100);
+        await sleep(330);
+      }
+      await until(() => homeTripleHandled, 'RetailOS did not dispatch the triple-click');
+      await enter(apps[0]);
+      await nano.shot(evidence('Home-triple-then-Music'));
+      return 'Triple-click reached the restored RetailOS handler and Music opened';
+    });
+    return;
+  }
   if (soakOnly) {
     await test('A6', testSoak);
     return;
@@ -674,7 +693,8 @@ main().catch(error => { console.error(error); process.exitCode = 1; }).finally(a
   nano?.close();
   if (!finished) boot.kill('SIGTERM');
   await closed;
-  const expected = speedOnly ? ['A1', 'A7'] : wakeOnly ? ['A1', 'A5'] :
+  const expected = homeTripleOnly ? ['A1', 'Home-triple'] :
+    speedOnly ? ['A1', 'A7'] : wakeOnly ? ['A1', 'A5'] :
     soakOnly ? ['A1', 'A6'] : controlsOnly ? ['A1', 'A3', 'A4', 'A5'] :
     options.has('--a8') || clockOnly ? ['A1', 'A8'] :
     ['A1', 'A2', 'A3', 'A4', 'A5', ...(suite === 'full' ? ['A6'] : []), 'A7', 'A8'];

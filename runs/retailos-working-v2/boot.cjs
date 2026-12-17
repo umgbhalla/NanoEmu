@@ -23,6 +23,16 @@ if(cap.readUInt32LE(0x4a9c5c)!==cap.readUInt32LE(0x1836900))throw Error('clock l
 patched.writeUInt16LE(0x4800|((0x4a9c5c-0x4a9ae4)/4),0x4a9ae2);
 // NanoApps hb_silver_uitask.h and silver_resident.c, stock Thumb targets.
 for(const [slot,target] of [[0x7cba1c,0x085b49ad],[0x7cbb64,0x081c4505],[0x7cbb6c,0x082ae8dd],[0x7ab8a4,0x081e0a03]])patched.writeUInt32LE(target,slot);
+// The captured NanoApps resident replaced the Home triple-click entry with
+// an absolute branch into its private heap code. Restore the stock routing
+// to Accessibility before starting a fresh heap. The stock tail is intact.
+const homeTripleOffset=0x241750;
+const capturedHomeTriple=Buffer.from('4bf6596cc0f6821c6047d1f868128847002805d1','hex');
+if(!patched.subarray(homeTripleOffset,homeTripleOffset+capturedHomeTriple.length).equals(capturedHomeTriple)){
+  throw Error('Unexpected Home triple-click handler');
+}
+// push {r4,lr}; bl 0x083f4dfc; cbz r0,0x08241764; ldr r1,[r0]
+Buffer.from('10b5b3f153fb28b10168','hex').copy(patched,homeTripleOffset);
 cap.copy(patched,0x970740,0xab2170,0xab2170+0x3a20);
 // During assisted startup, TCClock can process a clock update before its
 // notification receiver exists. The cache is already updated at this
@@ -187,6 +197,7 @@ q.stdin.write('writel 0x3b000fe0 0x30\nwritel 0x3b000fe4 0x9\nreadl 0x3b000fe0\n
 if(pc===0x8080bb8){let mask=Buffer.from(await cmd('m397000c4,4'),'hex').readUInt32LE();console.log('GPIO 1 mask',hex(mask));if(!process.env.NOTOUCH){q.stdin.write('writel 0x397000c4 0x'+hex((mask|0x40000000)>>>0)+'\n');await new Promise(r=>setTimeout(r,15));console.log('touch ready',await cmd('m397000c4,4'))}}
 if(pts.includes(pc)){
 if(pc===0x8080bb8)console.log('LCD commit by RetailOS',hex(reg(0)));
+if(pc===0x08241750)console.log('RetailOS entered the restored Home triple-click handler');
 await ok('z0,'+hex(pc)+',2');continue}
 // Run the guest singleton constructor on its main thread once, then restore CPU registers.
 if(pc===0x080fe3a0){if(!save){save=Buffer.from(buf);
