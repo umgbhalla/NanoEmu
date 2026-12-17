@@ -217,6 +217,22 @@ async function goHome() {
   return (await waitHome(undefined, true)).page;
 }
 const pageSwipe = page => page ? nano.swipe(213, 215, 20, 215) : nano.swipe(20, 215, 213, 215);
+async function turnHomePage(page) {
+  // The target page can be drawn before the Home transition finishes
+  // handling input. Give the guest time to settle and, if still on the
+  // opposite page, repeat the swipe within the normal input deadline.
+  let nextSwipe = performance.now() + 600;
+  return until(async () => {
+    const current = homeHashes.indexOf(hash(await readFrame()));
+    if (dark || current < 0) return false;
+    if (current === page) return true;
+    if (performance.now() >= nextSwipe) {
+      await pageSwipe(page);
+      nextSwipe = performance.now() + 1200;
+    }
+    return false;
+  }, `Home page ${page + 1} did not settle`);
+}
 function homeOutsideIcon(data, home, app) {
   // A pressed icon can stay dark until the guest begins its transition.
   // Check the pixels outside that tile so a highlighted Home isn't an app.
@@ -236,8 +252,7 @@ async function enter(app) {
   let home;
   async function pressIcon(current) {
     if (current !== app.page) {
-      await pageSwipe(app.page);
-      await waitHome(app.page);
+      await turnHomePage(app.page);
     }
     // The final Home pixels can precede RetailOS accepting icon input.
     await sleep(600);
