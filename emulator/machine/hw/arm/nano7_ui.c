@@ -372,6 +372,7 @@ static void ui_panel_info(Nano7PanelInfo *pi)
 
 static void ui_render_skin(void)
 {
+    DisplaySurface *replacement = NULL;
     int dw, dh, rw, rh, oy, cw, ch, z = ui->zoom, x, y;
     int pw, ph, w, h, dy;
     unsigned pressed = ui->capture == 1 && ui->held_btn < 32 ?
@@ -417,15 +418,10 @@ static void ui_render_skin(void)
     h = ch * z;
     dy = oy * z;
     if (w != ui->out_w || h != ui->out_h || !ui->out) {
-        uint32_t *old = ui->out;
-
-        ui->out = g_new0(uint32_t, w * h);
+        replacement = qemu_create_displaysurface(w, h);
+        ui->out = (uint32_t *)surface_data(replacement);
         ui->out_w = w;
         ui->out_h = h;
-        dpy_gfx_replace_surface(ui->con, qemu_create_displaysurface_from(
-                                    w, h, PIXMAN_x8r8g8b8, w * 4,
-                                    (uint8_t *)ui->out));
-        g_free(old);
         g_free(ui->canvas);
         ui->canvas = NULL;
     }
@@ -466,6 +462,9 @@ static void ui_render_skin(void)
     ui->skin_panel_pressed = panel_pressed;
     ui->skin_dark = !ui->frame;
     ui->skin_pi = pi;
+    if (replacement) {
+        dpy_gfx_replace_surface(ui->con, replacement);
+    }
     dpy_gfx_update_full(ui->con);
 }
 
@@ -480,6 +479,7 @@ static void ui_render(void)
 
 static void ui_render_panel(void)
 {
+    DisplaySurface *replacement = NULL;
     int lw = (ui->rot % 180) ? NANO7_LCD_H : NANO7_LCD_W;   /* rotated */
     int lh = (ui->rot % 180) ? NANO7_LCD_W : NANO7_LCD_H;
     int hh = nano7_hud_on() ? NANO7_HUD_ROWS : 0;           /* HUD strip */
@@ -488,15 +488,10 @@ static void ui_render_panel(void)
     ui->skin_valid = false;
 
     if (w != ui->out_w || h != ui->out_h || !ui->out) {
-        uint32_t *old = ui->out;
-
-        ui->out = g_new0(uint32_t, w * h);
+        replacement = qemu_create_displaysurface(w, h);
+        ui->out = (uint32_t *)surface_data(replacement);
         ui->out_w = w;
         ui->out_h = h;
-        dpy_gfx_replace_surface(ui->con, qemu_create_displaysurface_from(
-                                    w, h, PIXMAN_x8r8g8b8, w * 4,
-                                    (uint8_t *)ui->out));
-        g_free(old);
     }
     if (hh) {
         g_autofree uint32_t *strip = g_new(uint32_t, lw * hh);
@@ -537,6 +532,9 @@ static void ui_render_panel(void)
             }
             row[x] = ui->frame ? ui->frame[sy * NANO7_LCD_W + sx] : 0;
         }
+    }
+    if (replacement) {
+        dpy_gfx_replace_surface(ui->con, replacement);
     }
     dpy_gfx_update_full(ui->con);
 }

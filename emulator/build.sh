@@ -101,7 +101,9 @@ grep -q "CONFIG_NANO7" "$QEMU_DIR/configs/devices/arm-softmmu/default.mak" || \
 # an already patched tree). darwin-poll-ns: sub-ms timers on hosts without
 # ppoll (macOS) - without it guest apps time out there (Session 66);
 # sdl-hidpi: the SDL window at native Retina density (exact integer zoom).
-for p in darwin-poll-ns sdl-hidpi; do
+# ppm-row-width: keep Pixman alignment bytes out of packed PPM rows.
+# cocoa-frame-snapshot: draw one coherent console frame on the AppKit thread.
+for p in darwin-poll-ns sdl-hidpi ppm-row-width cocoa-frame-snapshot; do
     pf="$HERE/machine/patches/$p.patch"
     if ! patch -d "$QEMU_DIR" -p1 -R --dry-run -s -f < "$pf" >/dev/null 2>&1; then
         echo "[build] applying $p.patch"

@@ -1,0 +1,25 @@
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -532,10 +532,16 @@
+         int bitsPerPixel = PIXMAN_FORMAT_BPP(pixman_image_get_format(pixman_image));
+         int stride = pixman_image_get_stride(pixman_image);
+-        CGDataProviderRef dataProviderRef = CGDataProviderCreateWithData(
+-            NULL,
+-            pixman_image_get_data(pixman_image),
+-            stride * h,
+-            NULL
+-        );
++        __block CFDataRef snapshot;
++        CGDataProviderRef dataProviderRef;
++
++        // The display model can change the surface between AppKit draws.
++        // Keep the pixels for this draw immutable, including every dirty rect.
++        with_bql(^{
++            snapshot = CFDataCreate(kCFAllocatorDefault,
++                                    (const UInt8 *)pixman_image_get_data(pixman_image),
++                                    (CFIndex)stride * h);
++        });
++        dataProviderRef = CGDataProviderCreateWithCFData(snapshot);
++        CFRelease(snapshot);
+         CGImageRef imageRef = CGImageCreate(
+             w, //width

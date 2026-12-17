@@ -1,0 +1,9 @@
+--- a/ui/ui-qmp-cmds.c
++++ b/ui/ui-qmp-cmds.c
+@@ -317,5 +317,5 @@ static bool ppm_save(int fd, pixman_image_t *image, Error **errp)
+         if (qio_channel_write_all(QIO_CHANNEL(ioc),
+                                   (char *)pixman_image_get_data(linebuf),
+-                                  pixman_image_get_stride(linebuf), errp) < 0) {
++                                  (size_t)width * 3, errp) < 0) {
+             return false;
+         }
