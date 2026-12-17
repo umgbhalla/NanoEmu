@@ -10,3 +10,4 @@
  * @param rnd_bytes Random bytes (23 bytes)
  */
 void calcHashAB(uint8_t* target, const uint8_t* sha1, const uint8_t* uuid, const uint8_t* rnd_bytes);
+int verifyHashAB(const uint8_t signature[57], const uint8_t sha1[20], const uint8_t uuid[8]);

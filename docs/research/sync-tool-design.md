@@ -6,7 +6,7 @@
 11. **4:** Prepare one coherent library: CDB `mhit`/`mhod`, master-playlist membership/counts/indexes, and matching Library/Locations/Dynamic rows and identifiers.
 12. **5:** Include generated Extras/Genius and optional ArtworkDB/`.ithmb` artifacts as required; preserve the empty `iTunesDB` stub.
 13. **6:** Finalize Locations bytes; compute SHA-1 per 1 KiB block, SHA-1 of concatenated digests, then GUID-bound HashAB for `Locations.itdb.cbk`.
-14. **7:** Deflate CDB first, then sign its physical bytes: normalized digest uses discriminator 4; published scheme is 3; write the 57-byte signature at `0xAB`.
+14. **7:** Deflate CDB, then sign its physical bytes using the published scheme 3 in the normalized digest. Write the 57-byte signature at `0xAB`. [HashAB signature evidence](https://github.com/TheRealSavi/iOpenPod/blob/a03fa8d44f1d90c7281723aa54321c08608937fe/docs/adr/0169-sign-hashab-with-the-published-scheme.md)
 15. **8:** Stage/readback all outputs; publish artwork payloads → ArtworkDB → Library → Locations → Dynamic → Extras/Genius → Locations.cbk → **iTunesCDB last**.
 16. **9:** Validate SQLite integrity, signatures, references/counts, media hashes, and FAT consistency; fsync clone, atomically replace the image, then fsync its parent directory.
 17. **Atomicity:** FAT `mdel+mren` and “CDB last” do not make a multi-file transaction atomic; whole-image replacement supplies the commit boundary and backup supplies rollback.
