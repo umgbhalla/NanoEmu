@@ -12,6 +12,7 @@ const rom=input(romPath,'c1334c6444158548cc5c43776a03f3553b3a8dfdcdce971ceef097f
 const dir=fs.mkdtempSync(path.resolve('nano7-run-'));process.chdir(dir); console.log('Test directory:',dir);
 const name='boot',sock='local-'+process.pid+'.sock';
 const legacyDisk=process.env.LEGACY_DISK==='1';
+const probeCodecPio=process.env.CODEC_PIO_PROBE==='1';
 fs.copyFileSync(process.env.RESET?path.resolve(__dirname,process.env.RESET):path.join(__dirname,'reset.txt'),'fat.txt');
 fs.mkdirSync('trial-state');
 const patched=Buffer.from(cap);
@@ -141,6 +142,7 @@ await ok('M'+hex(a+i)+','+hex(d.length)+':'+d.toString('hex'))}}
 console.log('paused',await cmd('?'));
 const diskBreakpoints=legacyDisk?[0x8550444,0x8550664,0x85503e0,0x855048c,0x8550694]:[];
 let pts=('813f574,8080bb8,82f390c,'+(process.env.PTS||'')).split(',').filter(Boolean).map(x=>parseInt(x,16));for(let a of [...pts,...diskBreakpoints,0x8001190,0x080fe3a0])await ok('Z0,'+hex(a)+',2');
+if(probeCodecPio)await ok('Z0,8429ffe,2');
 if(process.env.WATCH)for(let w of process.env.WATCH.split(','))console.log('watch',w,await cmd('Z2,'+w+',4'));
 while(alive){let reason=await cmd('c');
 if(reason==='W00')return;
@@ -149,6 +151,22 @@ let buf=Buffer.from(await cmd('g'),'hex'),reg=i=>buf.readUInt32LE(4*i);
 let pc=reg(15),lr=reg(14),n=reg(1),count=reg(2),addr=reg(3);if(/watch/.test(reason)){let r=[...Array(17)].map((_,i)=>hex(buf.readUInt32LE(4*i)));console.log('WATCH',reason.match(/watch:([0-9a-f]+)/)[1],'now',await cmd('m'+reason.match(/watch:([0-9a-f]+)/)[1]+',4'),'regs',r.join(' '));continue}
 
 calls[hex(pc)]=(calls[hex(pc)]||0)+1;
+// Diagnostic for 39A10023. Select the real driver's polled branch once
+// during the first SPI0 codec read. Normal boots leave the branch alone.
+if(probeCodecPio && pc===0x08429ffe){
+  console.log('PIO guest probe codec read register',hex(reg(0)));
+  await ok('z0,8429ffe,2');
+  await ok('Z0,83f4f54,2');
+  continue;
+}
+if(probeCodecPio && pc===0x083f4f54){
+  console.log('PIO guest probe selects polled driver branch at',hex(pc));
+  buf.writeUInt32LE(0,0);    // SVC #70 result
+  buf.writeUInt32LE(1,40);   // r10 selects byte-at-a-time transfer
+  await ok('G'+buf.toString('hex'));
+  await ok('z0,83f4f54,2');
+  continue;
+}
 if(pc===0x82f390c){let r=[...Array(17)].map((_,i)=>hex(buf.readUInt32LE(4*i)));console.log('ABORT regs',r.join(' '));console.log('ABORT sp_abt stack',await cmd('m'+hex(reg(13)-64)+',80'));if(reg(2)>0x08000040&&reg(2)<0x0bffffc0)console.log('ABORT around r2',await cmd('m'+hex(reg(2)-64)+',80'));process.exitCode=1;await ok('z0,'+hex(pc)+',2');continue}
 if(process.env.VERBOSE&&calls[hex(pc)]<900)console.log(hex(pc),[reg(0),n,count,addr,lr].map(hex).join(' '));
 
