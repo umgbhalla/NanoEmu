@@ -549,6 +549,31 @@ void nano7_ui_frame(const uint32_t *frame)
     }
 }
 
+/* In the unscaled acceptance console, compare the surface actually handed
+ * to QEMU's display listeners against the panel frame. */
+bool nano7_ui_frame_at_console(const uint32_t *frame)
+{
+    DisplaySurface *surface;
+    const uint32_t *pixels;
+    unsigned i;
+
+    if (!ui || ui->dark || ui->out_w != NANO7_LCD_W ||
+        ui->out_h != NANO7_LCD_H) {
+        return false;
+    }
+    surface = qemu_console_surface(ui->con);
+    if (!surface || surface_stride(surface) != NANO7_LCD_W * 4) {
+        return false;
+    }
+    pixels = (const uint32_t *)surface_data(surface);
+    for (i = 0; i < NANO7_LCD_W * NANO7_LCD_H; i++) {
+        if ((pixels[i] ^ frame[i]) & 0xffffff) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void nano7_ui_set_display(bool on)
 {
     if (ui && ui->dark == on) {
