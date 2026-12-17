@@ -26,7 +26,7 @@ if (process.argv[2] === '--check-frames') {
 const here = __dirname;
 const options = new Set(process.argv.slice(2));
 for (const option of options) {
-  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls'].includes(option)) {
+  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls', '--wake', '--soak'].includes(option)) {
     throw Error(`Unknown option ${option}`);
   }
 }
@@ -34,6 +34,8 @@ const baseline = options.has('--baseline');
 const speedOnly = baseline || options.has('--speed');
 const clockOnly = options.has('--clock');
 const controlsOnly = options.has('--controls');
+const wakeOnly = options.has('--wake');
+const soakOnly = options.has('--soak');
 const suite = options.size ? 'focused' : 'full';
 const root = path.join(here, 'accept-out');
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -96,7 +98,7 @@ const closed = new Promise(resolve => boot.once('close', resolve));
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => boot.kill('SIGTERM'));
 }
-let run, nano, finished, fault, lastPresent = 0, dark = false;
+let run, nano, finished, fault, lastPresent = 0, dark = false, standbyHeld = false;
 let nextPrune = 512, retainFrames = false;
 let logTail = '';
 const frameFile = i => 'screen-' + String(i).padStart(7, '0') + '.ppm';
@@ -110,8 +112,12 @@ function logBytes(bytes) {
     if (/ABORT regs|guest reboot:|assert |Assertion failed|drive bounds|bad read/.test(line)) {
       fault ||= line;
     }
-    if (/display off|stop request.*stopped/.test(line)) dark = true;
-    if (/display on/.test(line)) dark = false;
+    // The guest stops the LCD controller during reconfiguration as well as
+    // sleep. Only PMU panel power changes blank and unblank the console.
+    if (line === '[nano7-ui] display off') dark = true;
+    if (line === '[nano7-ui] display on') dark = false;
+    if (/display standby held/.test(line)) standbyHeld = true;
+    if (/display standby released/.test(line)) standbyHeld = false;
     const p = /present (\d+) (\w+) TE (\d+) region (.+)/.exec(line);
     if (p) {
       lastPresent = Number(p[1]);
@@ -197,11 +203,10 @@ async function waitHome(page, retry = false) {
 }
 function hasBackTip(data) {
   const sample = (x, y) => Array.from(data.subarray((y * W + x) * 3, (y * W + x + 1) * 3));
-  const [r, g, b] = sample(119, 222);
-  const [edge] = sample(11, 160);
-  const [rr, gg, bb] = sample(223, 242);
-  return edge > 190 && r < 28 && g > r && b > g + 25 &&
-    rr < 24 && gg > rr && bb > gg + 25;
+  const blue = ([r, g, b]) => r < 70 && g > r && b - g > 20;
+  return [11, 228].every(x => sample(x, 211)[0] > 190) &&
+    [30, 210].every(x => blue(sample(x, 212))) &&
+    sample(30, 227)[0] > 100;
 }
 async function goHome() {
   // Pushing H when already at Home page two returns to page one. Use the
@@ -228,9 +233,17 @@ async function enter(app) {
   let previous = '', repeats = 0;
   const opened = performance.now();
   let retryAt = opened + 2400;
+  let dismissAt = opened;
   return until(async () => {
     const data = await readFrame();
     const key = hash(data);
+    if (hasBackTip(data)) {
+      if (performance.now() >= dismissAt) {
+        await nano.tap(120, 244);
+        dismissAt = performance.now() + 750;
+      }
+      return;
+    }
     const page = homeHashes.indexOf(key);
     if (page >= 0 && performance.now() >= retryAt) {
       await pressIcon(page);
@@ -239,11 +252,13 @@ async function enter(app) {
     }
     repeats = key === previous ? repeats + 1 : 0;
     previous = key;
-    const clockFace = app.name === 'Clock' && performance.now() - opened > 900 &&
-      data[200 * stride] === 0 && data[201 * stride - 3] === 0 &&
-      data[365 * stride] === 0 && data[366 * stride - 3] === 0;
+    // A running stopwatch or timer updates too often for identical hashes.
+    // All three Clock views have the same three indicators along the bottom.
+    const clockTabs = app.name === 'Clock' && performance.now() - opened > 900 &&
+      [106, 120, 134].every(x => data[420 * stride + x * 3] > 100) &&
+      data[420 * stride + 96 * 3] < 80;
     if (!homeHashes.includes(key) && key !== languageHash &&
-        data.some(v => v) && ((repeats >= 2 && performance.now() - opened > 850) || clockFace)) {
+        data.some(v => v) && ((repeats >= 2 && performance.now() - opened > 850) || clockTabs)) {
       return { key, data };
     }
   }, `${app.name} did not open to a stable screen`);
@@ -484,9 +499,75 @@ async function a8() {
   return `Captured ${frames} changed frames across ${clockOnly ? 'Clock' : 'the 8 available apps'}`;
 }
 
+async function testIdleWake() {
+  await goHome();
+  await until(() => dark, 'Display did not idle to sleep', 160000);
+  assert(!(await readFrame()).some(value => value), 'Idle panel did not blank');
+  await nano.shot(evidence('A5-screen-off'));
+  await until(() => standbyHeld, 'Assisted standby did not hold the guest clock');
+  const asleep = await nano.guestUsec();
+  await sleep(wakeOnly ? 120000 : 2500);
+  assert(await nano.guestUsec() === asleep, 'Guest clock advanced during standby');
+  if (wakeOnly) await nano.tap(120, 215);
+  else await nano.key('h', 250);
+  await until(() => !dark, 'Input did not wake the screen after standby');
+  await waitHome();
+  for (const app of [apps[0], apps[1], apps[4]]) {
+    await enter(app);
+    await nano.shot(evidence(`A5-${app.name}`));
+  }
+  return `Idle screen-off, held guest clock, ${wakeOnly ? 'click' : 'Home'} wake, Music, Videos and Photos`;
+}
+
+async function testSoak() {
+  const seed = Number(process.env.SEED || 3910023) >>> 0;
+  let rng = seed || 1;
+  const random = () => {
+    rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
+    return (rng >>> 0) / 2 ** 32;
+  };
+  const eventLog = path.join(out, 'A6-input.jsonl');
+  const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
+  const record = event => fs.appendFileSync(eventLog, JSON.stringify({ ms: elapsed(), ...event }) + '\n');
+  record({ seed });
+  let count = 0;
+  for (;;) {
+    if (elapsed() >= 900000) break;
+    const app = apps[Math.floor(random() * apps.length)];
+    record({ open: app.name });
+    await enter(app);
+    for (let i = 0; i < 4 && elapsed() < 900000; i++) {
+      healthy();
+      const x = 12 + Math.floor(random() * 216), y = 28 + Math.floor(random() * 370);
+      if (random() < 0.5) {
+        record({ tap: [x, y] });
+        await nano.tap(x, y);
+      } else {
+        const end = 15 + Math.floor(random() * 210);
+        record({ swipe: [x, y, end, y] });
+        await nano.swipe(x, y, end, y);
+      }
+      count++;
+      await sleep(300);
+    }
+    await goHome();
+  }
+  await nano.shot(evidence('A6-finish'));
+  return `900 wall seconds, seed ${seed}, ${count} logged random gestures`;
+}
+
 async function main() {
   await test('A1', initialize);
   if (!nano || cases.A1.status !== 'PASS') return;
+  if (soakOnly) {
+    await test('A6', testSoak);
+    return;
+  }
+  if (wakeOnly) {
+    await test('A5', testIdleWake);
+    return;
+  }
   if (options.has('--a8') || clockOnly) {
     await test('A8', a8);
     return;
@@ -497,7 +578,8 @@ async function main() {
       await goHome();
       for (let cycle = 1; cycle <= 5; cycle++) {
         await nano.key('p', 300);
-        await until(() => dark, `Power did not turn the screen off on cycle ${cycle}`);
+        await until(() => dark && standbyHeld, `Power did not reach standby on cycle ${cycle}`);
+        assert(!(await readFrame()).some(value => value), `Panel did not blank on cycle ${cycle}`);
         await nano.shot(evidence(`A3-sleep-${cycle}`));
         await nano.key('h', 220);
         await until(() => !dark, `Home did not wake the screen on cycle ${cycle}`);
@@ -523,19 +605,7 @@ async function main() {
       }
       return 'Music and Radio accepted 25 key events each and returned Home';
     });
-    await test('A5', async () => {
-      await goHome();
-      await until(() => dark, 'Display did not idle to sleep', 160000);
-      await nano.shot(evidence('A5-screen-off'));
-      await nano.key('h', 250);
-      await until(() => !dark, 'Home did not wake the screen after idle');
-      await waitHome();
-      for (const app of [apps[0], apps[1], apps[4]]) {
-        await enter(app);
-        await nano.shot(evidence(`A5-${app.name}`));
-      }
-      return 'Idle screen-off, wake, Music, Videos and Photos';
-    });
+    await test('A5', testIdleWake);
     if (controlsOnly) return;
     await test('A8', a8);
   }
@@ -563,54 +633,15 @@ async function main() {
     }
     return 'Guest timer deltas and wall times recorded';
   });
-  if (!speedOnly) {
-    if (suite === 'full') {
-      await test('A6', async () => {
-        const seed = Number(process.env.SEED || 3910023) >>> 0;
-        let rng = seed || 1;
-        const random = () => {
-          rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5;
-          return (rng >>> 0) / 2 ** 32;
-        };
-        const eventLog = path.join(out, 'A6-input.jsonl');
-        const started = performance.now();
-        const elapsed = () => Math.round(performance.now() - started);
-        const record = event => fs.appendFileSync(eventLog, JSON.stringify({ ms: elapsed(), ...event }) + '\n');
-        record({ seed });
-        let count = 0;
-        for (;;) {
-          if (elapsed() >= 900000) break;
-          const app = apps[Math.floor(random() * apps.length)];
-          record({ open: app.name });
-          await enter(app);
-          for (let i = 0; i < 4 && elapsed() < 900000; i++) {
-            healthy();
-            const x = 12 + Math.floor(random() * 216), y = 28 + Math.floor(random() * 370);
-            if (random() < 0.5) {
-              record({ tap: [x, y] });
-              await nano.tap(x, y);
-            } else {
-              const end = 15 + Math.floor(random() * 210);
-              record({ swipe: [x, y, end, y] });
-              await nano.swipe(x, y, end, y);
-            }
-            count++;
-            await sleep(300);
-          }
-          await goHome();
-        }
-        await nano.shot(evidence('A6-finish'));
-        return `900 wall seconds, seed ${seed}, ${count} logged random gestures`;
-      });
-    }
-  }
+  if (suite === 'full') await test('A6', testSoak);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   nano?.close();
   if (!finished) boot.kill('SIGTERM');
   await closed;
-  const expected = speedOnly ? ['A1', 'A7'] : controlsOnly ? ['A1', 'A3', 'A4', 'A5'] :
+  const expected = speedOnly ? ['A1', 'A7'] : wakeOnly ? ['A1', 'A5'] :
+    soakOnly ? ['A1', 'A6'] : controlsOnly ? ['A1', 'A3', 'A4', 'A5'] :
     options.has('--a8') || clockOnly ? ['A1', 'A8'] :
     ['A1', 'A2', 'A3', 'A4', 'A5', ...(suite === 'full' ? ['A6'] : []), 'A7', 'A8'];
   for (const id of expected) {
