@@ -20,7 +20,7 @@ void mbxr_scene_begin(MbxR *r);
 void mbxr_fifo_word(MbxR *r, uint32_t w);
 /* doorbell (0x3bc00000): the words since the last one form a segment */
 void mbxr_doorbell(MbxR *r, uint32_t v);
-/* render job (+0x6ec): draw the scene into the target described by the
+/* render job (+0x680): draw the scene into the target described by the
  * core registers (core[] = 0x3b000000.. as 32-bit words) */
 void mbxr_render(MbxR *r, const uint32_t *core);
 /* drop parsed state (after loading a state saved without the renderer) */

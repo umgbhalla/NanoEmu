@@ -1,5 +1,5 @@
 /*
- * S5L8747 MBX Lite: register/command completion draft, not a renderer.
+ * S5L8747 MBX Lite: register/command completion and renderer dispatch.
  * Reference: docs/research/gpu-mbx.md (gpu-mbx-spec.md was unavailable).
  * Register-pair jobs are applied by firmware, not fetched by +0x6ec.
  * Completion is synchronous; FIFO words are consumed immediately, hence
@@ -45,10 +45,11 @@ struct Nano7MbxState {
     uint32_t plane[3][MBX_PLANE_WORDS];
     uint32_t sync_left[3];
     QEMUTimer *ta_timer;        /* TA done / render done sequence */
-    QEMUTimer *job_timer;       /* +0x6ec render job done */
+    QEMUTimer *job_timer;       /* +0x680 render job done */
     uint64_t job_work;          /* frags + VGP instructions at last job */
     bool ta_armed;              /* +0x800 seen, end of list pending */
     bool ta_end, render_pending;  /* end-of-list seen / render running */
+    bool trace_jobs;
     uint64_t scenes, renders, jobs;
     MbxR *r;                    /* software renderer (nano7_mbxr.c) */
     bool r_loaded;              /* the state load carried the renderer */
@@ -122,7 +123,7 @@ static void mbx_summary(void)
 
     if (s && s->scenes) {
         fprintf(stderr, "[nano7-mbx] summary: %" PRIu64 " scenes, %" PRIu64
-                " renders done, %" PRIu64 " render jobs (nothing drawn)\n",
+                " renders done, %" PRIu64 " render jobs\n",
                 s->scenes, s->renders, s->jobs);
     }
 }
@@ -251,13 +252,23 @@ static void mbx_write(void *opaque, hwaddr off, uint64_t value,
         s->core[MBX_STATUS] |= v & 0xffff;
         break;
     case 0x6ec:
-        /* render job kick: the scheduler 0x0813645a writes the job's
-         * register pairs (+0x60c..+0x6dc: parameter base, target address,
-         * size, stride) via 0x083f1a88, then +0x6ec. Completion = bits 2|3
-         * and 6 together (0x08148c48 frees the render slot, sets ctx+0x30) */
+        /* The scheduler writes this before the register-pair worker
+         * programs the geometry and target for the new render. */
         s->core[n] = v;
-        mbxr_render(s->r, s->core);
-        nano7_timer_mod(s->job_timer, nano7_now_ns() + mbx_job_ns(s));
+        break;
+    case 0x680:
+        /* The final pair from 0x083f1a88 starts the job. The target
+         * programmed between +0x6ec and this write belongs to this scene.
+         * Rendering on +0x6ec used the previous scene's framebuffer. */
+        s->core[n] = v;
+        if (v & 1) {
+            if (s->trace_jobs) {
+                fprintf(stderr, "[nano7-mbx] t=%.6f kick %08x target %08x\n",
+                        nano7_now_ns() / 1e9, v, s->core[0x65c / 4]);
+            }
+            mbxr_render(s->r, s->core);
+            nano7_timer_mod(s->job_timer, nano7_now_ns() + mbx_job_ns(s));
+        }
         break;
     case 0x800:
         /* TA start (scene begin, 0x0812c394) */
@@ -315,7 +326,7 @@ static void mbx_write(void *opaque, hwaddr off, uint64_t value,
         break;
     default:
         /* Includes eight MMU roots, pipeline configuration and job pointer.
-         * The CPU worker writes (offset,value) pairs before +0x6ec. */
+         * The CPU worker writes (offset,value) pairs before +0x680. */
         s->core[n] = v;
         break;
     }
@@ -396,6 +407,7 @@ static void mbx_init(Object *obj)
 
     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
     s->trace = getenv("NANO7_MBX_TRACE") != NULL;
+    s->trace_jobs = getenv("NANO7_MBX_JOBS") != NULL;
     mbx_singleton = s;
     s->r = mbxr_new();
     atexit(mbx_summary);
