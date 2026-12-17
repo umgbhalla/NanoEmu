@@ -13,7 +13,8 @@ Run these commands from `runs/retailos-working-v2` on the Mac.
 `Start.command` and the `NanoEmu-fixed.app` launcher use the same script. The
 original `NanoEmu.app` is the packaging base. Keep the built app in this
 folder. Cocoa is the default. Use `SCREEN=sdl` for the SDL backend. Click to
-tap and drag to swipe. H is Home, P is Power, Space is Play, and the Up and
+tap and drag to swipe. The macOS pointer stays visible while it is over the
+window. H is Home, P is Power, Space is Play, and the Up and
 Down arrows control volume. H wakes the display after normal idle sleep.
 The native launcher enables CoreAudio and leaves frame dumping off.
 `HOST_AUDIO=0` disables host audio. `ICOUNT=shift=0,sleep=on` restores the old
@@ -43,7 +44,7 @@ points to the [umgbhalla fork](https://github.com/umgbhalla/NanoEmu) and
 | MBX jobs | The model drew on `+0x6ec`. The job worker then wrote the new target, dimensions, stride, and its final `+0x680 = 1` pair. Rendering now starts at `+0x680`. The texture decoder also handles the observed linear framebuffer descriptor, and the FIFO parser recognizes a VGP upload following a state-only packet. | The Clock replay traced a 230x230 Clock scene into the wrong target and a later write into memory already allocated to Home. The former write produced corrupt transition frames. The latter overwrote a heap header, then the allocator reached its unlink path with `0xfffffff0`. |
 | Guest guards | A captured constructor guard can claim an object is ready while its backing storage has been cleared. Scan all 864 guard-acquire call sites and reset initialized guards that lack a reset entry. The audit added two entries to the seven from the previous kit. | `audit-guards.py` resolved 864 of 864 sites, with zero missing initialized guards. |
 | SPI0 codec | A codec byte write in polled mode does not send START. The model now provides an RX byte and reports RX level without waiting for START. | `verify-spi.py` reproduces the missing RX byte against the original app and passes against the fixed app. The exact user gesture that entered the SPI0 loop remains unknown. The port 2 touch model has a START-based loader and report path. Its no-START path is unimplemented. |
-| AppKit and audio | Install native menus on the main thread. Open CoreAudio when guest PCM first primes the buffer. | The native app reached Language with CoreAudio configured. Top-level playback still needs a known track in the RetailOS library. |
+| AppKit and audio | Install native menus on the main thread. Activate the CoreAudio voice after the guest primes the PCM buffer. Keep the system pointer visible when Cocoa takes absolute mouse input. | The native app reached Home with CoreAudio configured and the cursor option enabled. A synthetic I2S test passed 7,000 stereo PCM frames to the QEMU WAV backend and its output matched the I2S capture byte for byte. RetailOS media playback still needs a known track in its library. |
 | Disk and clock | The assisted guest used a Node/GDB stop for each block read and write. The normal launcher now uses a local sparse image and a bounded MMIO block device. The native and test launchers use the wall-clock QEMU mode. | The model logged in-process reads and writes. The short speed probe reached all three visual endpoints. |
 
 Before removing the original Clock work-around, a trace confirmed that
