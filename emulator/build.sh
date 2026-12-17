@@ -9,6 +9,7 @@ QEMU_DIR="$HERE/vendor/qemu-$QEMU_VER"
 TARBALL="$HERE/vendor/qemu-$QEMU_VER.tar.xz"
 URL="https://download.qemu.org/qemu-$QEMU_VER.tar.xz"
 SYSROOT="$HERE/sysroot"
+BUILD_DIR="$QEMU_DIR/build"
 
 mkdir -p "$HERE/vendor"
 
@@ -140,7 +141,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 CONF=(--target-list=arm-softmmu
       --disable-user --disable-docs --disable-guest-agent
-      --disable-slirp $SDLFLAG --disable-gtk --disable-opengl
+      --disable-slirp --disable-fuse $SDLFLAG --disable-gtk --disable-opengl
       --disable-virglrenderer --disable-xen --disable-kvm
       --disable-werror --audio-drv-list=$AUDIODRV $PYFLAG
       "--extra-cflags=-ffile-prefix-map=$HERE/=")
@@ -148,17 +149,17 @@ CONF=(--target-list=arm-softmmu
 # binary's assert / debug strings)
 # re-configure when the flags change (an existing build dir keeps its old
 # configuration otherwise)
-if [ ! -f "$HERE/build/build.ninja" ] || \
-   [ "$(cat "$HERE/build/.nano7-configure" 2>/dev/null)" != "${CONF[*]}" ]; then
+if [ ! -f "$BUILD_DIR/build.ninja" ] || \
+   [ "$(cat "$BUILD_DIR/.nano7-configure" 2>/dev/null)" != "${CONF[*]}" ]; then
     echo "[build] configuring"
-    mkdir -p "$HERE/build"
-    (cd "$HERE/build" && "$QEMU_DIR/configure" "${CONF[@]}")
-    echo "${CONF[*]}" > "$HERE/build/.nano7-configure"
+    mkdir -p "$BUILD_DIR"
+    (cd "$BUILD_DIR" && "$QEMU_DIR/configure" "${CONF[@]}")
+    echo "${CONF[*]}" > "$BUILD_DIR/.nano7-configure"
 fi
 
 JOBS=$(command -v nproc >/dev/null && nproc || sysctl -n hw.ncpu)
 echo "[build] building (ninja -j$JOBS qemu-system-arm)"
 # Only the emulator target: the bundled qtest suite mislinks against the
 # sysroot's static glib and is not needed here.
-ninja -C "$HERE/build" -j"$JOBS" qemu-system-arm
-echo "[build] done: $HERE/build/qemu-system-arm"
+ninja -C "$BUILD_DIR" -j"$JOBS" qemu-system-arm
+echo "[build] done: $BUILD_DIR/qemu-system-arm"

@@ -80,7 +80,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-QEMU="$HERE/build/qemu-system-arm"
+QEMU="$HERE/vendor/qemu-9.1.2/build/qemu-system-arm"
 # Where a flag given without a value looks for captures (override: NANO7_DUMPS).
 DUMPS=${NANO7_DUMPS:-$HERE/../dumps/live}
 OS_DEFAULT=$DUMPS/retailos-08000000.bin
