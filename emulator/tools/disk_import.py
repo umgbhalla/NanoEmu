@@ -3,7 +3,7 @@
 Output a N7PATCH1 patch for run.sh --nand-patch (the format of disk_patch.py),
 or write directly to a new, offline image with --write-image.
 
-  disk_import.py IMG FILE... {-o PATCH | --write-image} [--dir /Apps/Data/Importar]
+  disk_import.py IMG [FILE ...] [--tree FOLDER] {-o PATCH | --write-image}
                  [--part-block 63] [--lba-offset 49216]
 
 Each FILE gets a directory entry (long name + 8.3 alias) in --dir, a cluster
@@ -63,7 +63,8 @@ def dos_time(t):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('img')
-    ap.add_argument('files', nargs='+')
+    ap.add_argument('files', nargs='*')
+    ap.add_argument('--tree', help='copy this folder’s contents, including subfolders')
     output = ap.add_mutually_exclusive_group(required=True)
     output.add_argument('-o', '--out')
     output.add_argument('--write-image', action='store_true',
@@ -72,6 +73,8 @@ def main():
     ap.add_argument('--part-block', type=int, default=63)
     ap.add_argument('--lba-offset', type=int, default=49216)
     a = ap.parse_args()
+    if bool(a.files) == bool(a.tree):
+        ap.error('supply file paths or one --tree folder')
 
     f = open(a.img, 'r+b' if a.write_image else 'rb')
     fat = Fat32(f, a.part_block)
@@ -94,12 +97,6 @@ def main():
                 break
         else:
             sys.exit('%s: %r not found' % (a.dir, p))
-    dir_chain = fat.chain(c)
-    dirdata = bytearray(b''.join(fat.read(fat.coff(x), fat.csize)
-                                 for x in dir_chain))
-    existing = {n.lower() for n, *_ in fat.entries(c)}
-    shorts = {bytes(dirdata[i:i + 11]) for i in range(0, len(dirdata), 32)}
-
     # FAT, read lazily per 4 KB sector; changes collected here
     fatcache = {}
 
@@ -142,94 +139,120 @@ def main():
             staged_data.write(struct.pack('<Q', lba) + data)
         block_count += 1
 
-    now = time.time()
-    tm, dt = dos_time(now)
-    for path in a.files:
-        name = os.path.basename(path)
-        if (len(name.encode('utf-16-le')) > 510 or name.rstrip(' .') != name or
-                any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)):
-            sys.exit('%s is not a valid FAT32 name' % name)
-        if name.lower() in existing:
-            print('skip (already there): %s' % name)
-            continue
-        with open(path, 'rb') as src:
-            size = os.fstat(src.fileno()).st_size
-            if size > 0xffffffff:
-                sys.exit('%s exceeds FAT32 file size' % name)
-            ncl = max(1, (size + fat.csize - 1) // fat.csize)
-            chain = [cl for _, cl in zip(range(ncl), free)]
-            if len(chain) != ncl:
-                sys.exit('no room left for %s' % name)
-            chain.reverse()                 # ascending order on disk
-            for i, cl in enumerate(chain):
-                fat_set(cl, chain[i + 1] if i + 1 < ncl else 0x0fffffff)
-                amount = min(fat.csize, size - i * fat.csize)
-                chunk = src.read(amount)
-                if len(chunk) != amount:
-                    sys.exit('%s shrank while staging' % name)
-                chunk = chunk.ljust(fat.csize, b'\0')
-                for j in range(0, fat.csize, BLK):
-                    write_block(fat.coff(cl) + j, chunk[j:j + BLK])
-            if src.read(1):
-                sys.exit('%s grew while staging' % name)
-        # 8.3 alias NSIMxxxx.MP3 / .EXT
-        ext = os.path.splitext(name)[1][1:].upper()
-        ext = bytes(ord(c) if c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' else 95
-                    for c in ext[:3])
-        k = 0
-        while True:
-            short = b'NSIM%04d' % k + ext.ljust(3, b' ')
-            if short not in shorts:
-                break
-            k += 1
-        shorts.add(short)
-        ents = lfn_entries(name, short)
+    tm, dt = dos_time(time.time())
+
+    def allocate(size, name):
+        needed = max(1, (size + fat.csize - 1) // fat.csize)
+        chain = [cl for _, cl in zip(range(needed), free)]
+        if len(chain) != needed:
+            sys.exit('no room left for %s' % name)
+        chain.reverse()
+        for i, cl in enumerate(chain):
+            fat_set(cl, chain[i + 1] if i + 1 < needed else 0x0fffffff)
+        return chain
+
+    def write_cluster(cl, data):
+        for j in range(0, fat.csize, BLK):
+            write_block(fat.coff(cl) + j, data[j:j + BLK])
+
+    def short_entry(short, first, size, attr):
         e = bytearray(32)
-        e[0:11] = short
-        e[11] = 0x20
-        struct.pack_into('<HHH', e, 14, tm, dt, dt)
-        struct.pack_into('<H', e, 18, dt)
-        struct.pack_into('<H', e, 20, chain[0] >> 16)
-        struct.pack_into('<HH', e, 22, tm, dt)
-        struct.pack_into('<H', e, 26, chain[0] & 0xffff)
-        struct.pack_into('<I', e, 28, size)
-        ents.append(bytes(e))
-        # a run of free slots (0x00 end marker or 0xe5 deleted)
-        need = len(ents)
-        i = 0
-        run = 0
-        pos = -1
-        while i < len(dirdata):
-            if dirdata[i] in (0x00, 0xe5):
-                run += 1
-                if run == need:
-                    pos = i - (need - 1) * 32
+        e[:11] = short
+        e[11] = attr
+        struct.pack_into('<7HI', e, 14, tm, dt, dt, first >> 16, tm, dt, first & 0xffff, size)
+        return e
+
+    def populate(cluster, items, parent=None):
+        if parent is None:
+            chain = fat.chain(cluster)
+            directory = bytearray(b''.join(fat.read(fat.coff(cl), fat.csize) for cl in chain))
+            existing = {name.casefold(): (first, attr) for name, first, _, attr in fat.entries(cluster)}
+        else:
+            chain = [cluster]
+            directory = bytearray(fat.csize)
+            directory[:32] = short_entry(b'.          ', cluster, 0, 0x10)
+            directory[32:64] = short_entry(b'..         ', parent, 0, 0x10)
+            existing = {}
+        shorts = {bytes(directory[i:i + 11]) for i in range(0, len(directory), 32)}
+        for filename, is_dir in items:
+            name = os.path.basename(filename)
+            if (len(name.encode('utf-16-le')) > 510 or name.rstrip(' .') != name or
+                    any(ord(ch) < 32 or ch in '<>:"/\\|?*' for ch in name)):
+                sys.exit('%s is not a valid FAT32 name' % name)
+            key = name.casefold()
+            if key in existing:
+                first, attr = existing[key]
+                if is_dir and attr & 0x10:
+                    populate(first, scan(filename))
+                else:
+                    print('skip (already there): %s' % name)
+                continue
+            if is_dir:
+                entries = allocate(0, name)
+                populate(entries[0], scan(filename), 0 if cluster == fat.root else cluster)
+                size = 0
+            else:
+                with open(filename, 'rb') as src:
+                    size = os.fstat(src.fileno()).st_size
+                    if size > 0xffffffff:
+                        sys.exit('%s exceeds FAT32 file size' % name)
+                    entries = allocate(size, name)
+                    for i, cl in enumerate(entries):
+                        amount = min(fat.csize, size - i * fat.csize)
+                        chunk = src.read(amount)
+                        if len(chunk) != amount:
+                            sys.exit('%s shrank while staging' % name)
+                        write_cluster(cl, chunk.ljust(fat.csize, b'\0'))
+                    if src.read(1):
+                        sys.exit('%s grew while staging' % name)
+
+            ext = os.path.splitext(name)[1][1:].upper()
+            ext = bytes(ord(ch) if ch in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' else 95
+                        for ch in ext[:3]).ljust(3, b' ')
+            for number in range(10000):
+                short = b'NSIM%04d' % number + ext
+                if short not in shorts:
                     break
             else:
-                run = 0
-            i += 32
-        if pos < 0:
-            sys.exit('no room left in %s (the folder cluster is full)' % a.dir)
-        end_used = dirdata[pos + (need - 1) * 32] == 0x00
-        for n, ent in enumerate(ents):
-            dirdata[pos + n * 32:pos + (n + 1) * 32] = ent
-        if end_used:                    # keep an end marker after us
-            nxt = pos + need * 32
-            if nxt < len(dirdata):
-                dirdata[nxt] = 0x00
-        existing.add(name.lower())
-        print('add %s: %d bytes, %d clusters from %d, alias %s' % (
-            name, size, ncl, chain[0], short.decode()))
+                sys.exit('no short names left for %s' % name)
+            shorts.add(short)
 
-    # Commit both FATs before making their files visible in the directory.
-    for sec, s in fatcache.items():
-        if bytes(s) != fat.read(fat.fat_off + sec * BLK, BLK):
+            attr = 0x10 if is_dir else 0x20
+            records = lfn_entries(name, short)
+            records.append(short_entry(short, entries[0], size, attr))
+            available = 0
+            for offset in range(0, len(directory), 32):
+                available = available + 1 if directory[offset] in (0, 0xe5) else 0
+                if available == len(records):
+                    break
+            else:
+                more = allocate(0, 'directory')[0]
+                fat_set(chain[-1], more)
+                chain.append(more)
+                offset = len(directory) + (len(records) - available - 1) * 32
+                directory.extend(bytes(fat.csize))
+            end_marker_used = directory[offset] == 0
+            begin = offset - (len(records) - 1) * 32
+            directory[begin:offset + 32] = b''.join(records)
+            if end_marker_used and offset + 32 < len(directory):
+                directory[offset + 32] = 0
+            existing[key] = (entries[0], attr)
+            print('add %s: %d bytes, cluster %d' % (filename, size, entries[0]))
+        for index, cl in enumerate(chain):
+            start = index * fat.csize
+            write_cluster(cl, directory[start:start + fat.csize])
+
+    def scan(folder):
+        with os.scandir(folder) as entries:
+            return sorted((entry.path, entry.is_dir(follow_symlinks=False)) for entry in entries
+                          if (entry.is_dir(follow_symlinks=False) or entry.is_file(follow_symlinks=False))
+                          and entry.name != '.DS_Store' and not entry.name.startswith('._'))
+
+    populate(c, scan(a.tree) if a.tree else [(file, False) for file in a.files])
+    for sec, data in fatcache.items():
+        if bytes(data) != fat.read(fat.fat_off + sec * BLK, BLK):
             for k in range(nfats):
-                write_block(fat.fat_off + (k * fatsz + sec) * BLK, bytes(s))
-    for idx, cl in enumerate(dir_chain):
-        for j in range(0, fat.csize, BLK):
-            o = idx * fat.csize + j
-            write_block(fat.coff(cl) + j, bytes(dirdata[o:o + BLK]))
+                write_block(fat.fat_off + (k * fatsz + sec) * BLK, bytes(data))
     f.close()
 
     if staged_data:

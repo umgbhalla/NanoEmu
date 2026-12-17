@@ -14,7 +14,6 @@ files-from-mac/
 !/runs/retailos-working-v2/nano.cjs
 !/runs/retailos-working-v2/package-fixed.sh
 !/runs/retailos-working-v2/reproduce-here.sh
-!/runs/retailos-working-v2/reset.txt
 !/runs/retailos-working-v2/run-window.sh
 !/runs/retailos-working-v2/verify-spi.py
 !/runs/retailos-working-v2/verify-lcd.py

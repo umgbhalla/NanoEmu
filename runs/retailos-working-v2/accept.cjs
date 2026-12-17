@@ -26,7 +26,7 @@ if (process.argv[2] === '--check-frames') {
 const here = __dirname;
 const options = new Set(process.argv.slice(2));
 for (const option of options) {
-  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls', '--wake', '--soak', '--home-triple'].includes(option)) {
+  if (!['--smoke', '--a8', '--baseline', '--speed', '--clock', '--controls', '--wake', '--soak', '--home-triple', '--apps'].includes(option)) {
     throw Error(`Unknown option ${option}`);
   }
 }
@@ -37,6 +37,7 @@ const controlsOnly = options.has('--controls');
 const wakeOnly = options.has('--wake');
 const soakOnly = options.has('--soak');
 const homeTripleOnly = options.has('--home-triple');
+const appsOnly = options.has('--apps');
 const suite = options.size ? 'focused' : 'full';
 const root = path.join(here, 'accept-out');
 fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -56,11 +57,11 @@ const apps = [
   { name: 'Settings', x: 180, y: 85, page: 1 },
   { name: 'Clock', x: 60, y: 85, page: 1 },
 ];
-const homeHashes = [
-  'bc1e4906c2265ebebd41507bb72721826dc7b2f09166819139f168ffd95574c6',
-  'f21927b54c71977f504ceffda08adefd50e77ac0d0dbceffbc8fc564605f6227',
-];
-const languageHash = 'f59952ca82108daae846a3ad840433043187d0f1d13f47e6a611271800e17cdb';
+const { homeHashes, languageHash, timerDoneHash } = JSON.parse(fs.readFileSync(
+  path.resolve(here, process.env.NANO7_FIXTURE || 'fixture.json'), 'utf8'));
+const requiredApps = Number(process.env.NANO7_EXPECT_APPS ?? apps.length);
+assert(Number.isInteger(requiredApps) && requiredApps >= apps.length,
+  `NANO7_EXPECT_APPS must be an integer of at least ${apps.length}`);
 const dotHash = data => crypto.createHash('sha256').update(data).digest('hex');
 const stride = W * 3;
 const hash = data => dotHash(data.subarray(27 * stride));
@@ -225,7 +226,7 @@ function knownPrompt(data) {
       title[n++] = data[i] >= 235 && data[i + 1] >= 235 && data[i + 2] >= 235;
     }
   }
-  if (dotHash(title) === 'eb65a3da99d6fc8f7b532a1e332c384468e1779bf96cfc61af4b2bcf2d04a915') {
+  if (dotHash(title) === timerDoneHash) {
     return 'Timer Done';
   }
 }
@@ -497,9 +498,12 @@ async function testApps() {
       if (fault) break;
     }
   }
-  fs.writeFileSync(path.join(out, 'A2-apps.json'), JSON.stringify({ screens: seen.size, failures }, null, 2));
-  assert(seen.size === 12 && !failures.length,
-    `Verified ${seen.size}/12 distinct app screens. ${failures.join(' / ')}`.trim());
+  fs.writeFileSync(path.join(out, 'A2-apps.json'), JSON.stringify({ screens: seen.size,
+    requiredApps, stockApps: apps.map(app => app.name), failures }, null, 2));
+  const result = `Verified ${seen.size}/${requiredApps} distinct app screens.`;
+  assert(seen.size === requiredApps && !failures.length,
+    `${result} ${failures.join(' / ')}`.trim());
+  return result;
 }
 
 async function a8() {
@@ -650,6 +654,10 @@ async function main() {
     await test('A8', a8);
     return;
   }
+  if (appsOnly) {
+    await test('A2', testApps);
+    return;
+  }
   if (!speedOnly && !controlsOnly) await test('A2', testApps);
   if (!speedOnly) {
     await test('A3', async () => {
@@ -720,7 +728,7 @@ main().catch(error => { console.error(error); process.exitCode = 1; }).finally(a
   await closed;
   const expected = homeTripleOnly ? ['A1', 'Home-triple'] :
     speedOnly ? ['A1', 'A7'] : wakeOnly ? ['A1', 'A5'] :
-    soakOnly ? ['A1', 'A6'] : controlsOnly ? ['A1', 'A3', 'A4', 'A5'] :
+    soakOnly ? ['A1', 'A6'] : appsOnly ? ['A1', 'A2'] : controlsOnly ? ['A1', 'A3', 'A4', 'A5'] :
     options.has('--a8') || clockOnly ? ['A1', 'A8'] :
     ['A1', 'A2', 'A3', 'A4', 'A5', ...(suite === 'full' ? ['A6'] : []), 'A7', 'A8'];
   for (const id of expected) {

@@ -4,12 +4,13 @@ if(process.argv.length!==6) throw Error('Usage: node boot.cjs QEMU CAPTURE Firmw
 const [Q,capPath,fwPath,romPath]=process.argv.slice(2).map(p=>path.resolve(p));
 const filesDir=process.env.NANO7_FILES ? path.resolve(process.env.NANO7_FILES) : '';
 fs.accessSync(Q,fs.constants.X_OK);
+const fixture=JSON.parse(fs.readFileSync(path.resolve(__dirname,process.env.NANO7_FIXTURE||'fixture.json'),'utf8'));
 function input(file,hash){const b=fs.readFileSync(file);
 if(crypto.createHash('sha256').update(b).digest('hex')!==hash)throw Error('Wrong build or wrong input: '+file);
 return b}
-const cap=input(capPath,'1fb98d792cad14218087eb8f24d8aeb3944d0ea17eb757abae450f91efd7cfc5');
-const fw=input(fwPath,'87bd67e1ea8f693690920d53781ad82ab5005352a62bfda50909956606fffd0d');
-const rom=input(romPath,'c1334c6444158548cc5c43776a03f3553b3a8dfdcdce971ceef097ffdae91809');
+const cap=input(capPath,fixture.inputs.cap);
+const fw=input(fwPath,fixture.inputs.fw);
+const rom=input(romPath,fixture.inputs.rom);
 const dir=fs.mkdtempSync(path.resolve('nano7-run-'));process.chdir(dir); console.log('Test directory:',dir);
 const name='boot',sock='local-'+process.pid+'.sock';
 const legacyDisk=process.env.LEGACY_DISK==='1';
@@ -31,12 +32,14 @@ for(const [slot,target] of [[0x7cba1c,0x085b49ad],[0x7cbb64,0x081c4505],[0x7cbb6
 // an absolute branch into its private heap code. Restore the stock routing
 // to Accessibility before starting a fresh heap. The stock tail is intact.
 const homeTripleOffset=0x241750;
-const capturedHomeTriple=Buffer.from('4bf6596cc0f6821c6047d1f868128847002805d1','hex');
+const capturedHomeTriple=Buffer.from(fixture.homeTriple.expected,'hex');
+const restoredHomeTriple=Buffer.from(fixture.homeTriple.restore,'hex');
+if(capturedHomeTriple.length!==20||restoredHomeTriple.length!==10)throw Error('Invalid Home triple-click fixture');
 if(!patched.subarray(homeTripleOffset,homeTripleOffset+capturedHomeTriple.length).equals(capturedHomeTriple)){
   throw Error('Unexpected Home triple-click handler');
 }
 // push {r4,lr}; bl 0x083f4dfc; cbz r0,0x08241764; ldr r1,[r0]
-Buffer.from('10b5b3f153fb28b10168','hex').copy(patched,homeTripleOffset);
+restoredHomeTriple.copy(patched,homeTripleOffset);
 cap.copy(patched,0x970740,0xab2170,0xab2170+0x3a20);
 // During assisted startup, TCClock can process a clock update before its
 // notification receiver exists. The cache is already updated at this
@@ -118,17 +121,12 @@ if(!legacyDisk){
     fs.ftruncateSync(fd,top*4096);
     write(fw,64);
     for(const lba of [0,base,base+63,base+69,base+64,base+70,base+95,base+95+942])write(page(lba),lba);
-    if(filesDir){
-      const files=fs.readdirSync(filesDir,{withFileTypes:true})
-        .filter(file=>file.isFile()&&file.name!=='.DS_Store'&&!file.name.startsWith('._'))
-        .map(file=>path.join(filesDir,file.name)).sort();
-      if(files.length){
-        const importer=path.resolve(__dirname,'../../emulator/tools/disk_import.py');
-        const result=spawnSync('python3',[importer,image,...files,'--write-image','--dir','/',
-          '--part-block',String(base+63)],{stdio:'inherit'});
-        if(result.error)throw result.error;
-        if(result.status!==0)throw Error('Could not stage files on the guest FAT32 volume');
-      }
+    if(filesDir&&fs.readdirSync(filesDir).some(name=>name!=='.DS_Store'&&!name.startsWith('._'))){
+      const importer=path.resolve(__dirname,'../../emulator/tools/disk_import.py');
+      const result=spawnSync('python3',[importer,image,'--tree',filesDir,'--write-image','--dir','/',
+        '--part-block',String(base+63)],{stdio:'inherit'});
+      if(result.error)throw result.error;
+      if(result.status!==0)throw Error('Could not stage files on the guest FAT32 volume');
     }
   }finally{fs.closeSync(fd)}
   args[1]+=',retail-disk='+image;

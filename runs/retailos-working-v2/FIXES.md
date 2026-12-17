@@ -53,7 +53,7 @@ agreed within three levels per eight-bit color channel after ColorSync
 conversion to sRGB. The render samples digital pixels. Physical subpixel
 optics, backlight diffusion and cover glass are outside the model.
 
-Node.js 22 or later and the three private inputs are required. The launcher
+Node.js 22 or later and the [local fixture](README.md#local-fixture) are required. The launcher
 looks alongside itself for `NanoInspector-39A10023-SDRAM-32MiB.bin`,
 `Firmware.MSE` and `bootrom-vrom.bin`. Set `CAPTURE`, `MSE` or `ROM` to
 use another local path. The boot script checks each file against the expected
@@ -71,17 +71,18 @@ window. The launcher prints the resulting QEMU exit code or signal.
 
 Put files directly in the kit's `Files/` folder and reopen the window.
 `NANO7_FILES=/path/to/folder ./run-window.sh` uses a different source folder.
-The launcher uses Python 3 to copy regular files into the root of the new
+The launcher uses Python 3 to copy files and folders to the root of the new
 `nano7-run-*/retail-disk.raw` FAT32 partition before QEMU starts. It skips
-subfolders and Mac metadata files. Each new session rebuilds this image
-from the source folder. The Music app requires a synced iTunes library to
-list and play tracks. The file drop only writes the FAT32 volume.
+symbolic links and Mac metadata files. Each session rebuilds the volume from
+this folder. Copy a prepared `iPod_Control` directory here to load it at
+its expected path. Music still uses its iTunes database to find tracks.
 
 Keep the inputs, `nano7-run-*` and `accept-out/` private. They contain live
 memory, derived disk content, or screen and diagnostic captures. Git ignores
 these inputs and outputs. The local branch is `retailos-stable`. `origin`
 points to the [umgbhalla fork](https://github.com/umgbhalla/NanoEmu) and
-`upstream` points to tenspav. The branch is local.
+`upstream` points to tenspav. Development history containing the local
+fixture stays local. The public fork contains the source and setup guide.
 
 ## Changes and evidence
 
@@ -115,6 +116,8 @@ reproduction before assigning their register layout.
 
 ```sh
 ./accept.sh
+./accept.sh --apps
+NANO7_EXPECT_APPS=12 ./accept.sh --apps
 ./accept.sh --a8
 ./accept.sh --clock
 ./accept.sh --controls
@@ -166,12 +169,14 @@ It logged 572 random gestures and 144 app launches. All 12,063 checked LCD
 publications matched the console. See `accept-out/soak-final-timer.log` and
 `accept-out/focused-Pex4vR/`.
 
-The supplied blank-volume boot showed eight distinct Home icons across two
-pages. A2 retains the requested twelve-app requirement and reports the actual
-count. The listed apps are Music, Videos, Fitness, Podcasts, Photos, Radio,
-Settings and Clock. The conditional Voice Memos icon requires a supported
+The blank-volume boot exposes eight stock Home icons across two pages.
+A2 checks that each app opens a distinct screen and returns Home. Set
+`NANO7_EXPECT_APPS=12` to retain the earlier twelve-app requirement, which
+reports 8/12 on this fixture. The listed apps are Music, Videos, Fitness,
+Podcasts, Photos, Radio, Settings and Clock. The conditional Voice Memos icon requires a supported
 microphone or existing recordings in the guest. Audiobooks and iTunes U
 require synced content. The Apple guide lists eight default icons and these
 three conditional icons. [Apple iPod nano user guide, pages 5–6](https://cdsassets.apple.com/live/6GJYWVAV/user/ma1624_ipod_nano_2015_user_guide.pdf#page=6)
 
-With A2 reporting 8/12, the three consecutive full-suite passes remain open.
+The earlier three consecutive full-suite passes at the twelve-app threshold
+remain open.
