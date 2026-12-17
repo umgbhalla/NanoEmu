@@ -69,6 +69,8 @@
 #define PMU_ADDR        0x73
 #define PMU_HOLD_MS     100
 #define PMU_MIN_HOLD_MS 200         /* shortest press the guest sees */
+#define PMU_MAX_HOLD_MS 1000        /* bound a deferred release */
+#define PMU_RELEASE_POLL_MS 10
 #define PMU_SCRIPT_MAX  32
 #define PMU_BATT_MV     4190        /* full: level 15 in every temp band */
 #define PMU_DRAIN_FROM  4100        /* --battery-drain: snap6's level 14 .. */
@@ -111,15 +113,19 @@ typedef struct Nano7PmuState {
     QEMUTimer *script_timer;
     QEMUTimer *release_timer[NANO7_BTN_COUNT];
     int64_t press_ns[NANO7_BTN_COUNT];  /* guest time of the last press */
+    uint8_t sampled_press;             /* active levels seen by the guest */
 } Nano7PmuState;
 
 static Nano7PmuState *pmu_singleton;
 
+static bool pmu_pending(const Nano7PmuState *s)
+{
+    return s->regs[1] | s->regs[2] | s->regs[3] | s->regs[4];
+}
+
 static void pmu_line(Nano7PmuState *s)
 {
-    bool pending = s->regs[1] | s->regs[2] | s->regs[3] | s->regs[4];
-
-    nano7_gpio_set_level(NANO7_GPIO_PMU_IRQ, !pending);
+    nano7_gpio_set_level(NANO7_GPIO_PMU_IRQ, !pmu_pending(s));
 }
 
 static void pmu_log(Nano7PmuState *s, uint8_t reg, bool wr, uint8_t v)
@@ -237,6 +243,17 @@ static uint8_t pmu_read(void *opaque)
     Nano7PmuState *s = opaque;
     uint8_t r = s->ptr++;
 
+    if (r == 7 || r == 8) {
+        int btn;
+
+        for (btn = 0; btn < NANO7_BTN_COUNT; btn++) {
+            const PmuBtn *b = &pmu_btns[btn];
+
+            if (b->lvl_reg == r && !(s->regs[r] & b->lvl_bit)) {
+                s->sampled_press |= 1u << btn;
+            }
+        }
+    }
     if (r == 0x40 && s->rtc_from_snapshot) {
         pmu_rtc_from_snapshot(s);
     }
@@ -280,20 +297,42 @@ void nano7_pmu_set_temp(float celsius)
 void nano7_pmu_button(int btn, bool pressed)
 {
     Nano7PmuState *s = pmu_singleton;
-    const PmuBtn *b = &pmu_btns[btn];
+    const PmuBtn *b;
+    int64_t now;
+    bool pending;
 
     if (!s || btn < 0 || btn >= NANO7_BTN_COUNT) {
         return;
     }
+    b = &pmu_btns[btn];
     /* a quick mouse click on a drawn button is ~70 ms: hold every press at
      * least PMU_MIN_HOLD_MS (the OS misses shorter wake presses from deep
      * sleep after its 1 minute auto-lock) */
     if (pressed) {
+        if (btn == NANO7_BTN_HOME || btn == NANO7_BTN_POWER) {
+            nano7_ui_wake_input();
+        }
+        timer_del(s->release_timer[btn]);
         s->press_ns[btn] = nano7_now_ns();
-    } else if (nano7_now_ns() - s->press_ns[btn] < PMU_MIN_HOLD_MS * 1000000LL) {
-        nano7_timer_mod(s->release_timer[btn], s->press_ns[btn] +
-                        PMU_MIN_HOLD_MS * 1000000LL);
-        return;
+        s->sampled_press &= ~(1u << btn);
+    } else {
+        int64_t earliest = s->press_ns[btn] + PMU_MIN_HOLD_MS * 1000000LL;
+        int64_t latest = s->press_ns[btn] + PMU_MAX_HOLD_MS * 1000000LL;
+
+        now = nano7_now_ns();
+        if (now < earliest) {
+            nano7_timer_mod(s->release_timer[btn], earliest);
+            return;
+        }
+        /* The PMU interrupt and button levels are read separately. If the
+         * guest is delayed, keep a short click asserted until it can see
+         * the level and service the event. Volume bypasses the PMU. */
+        if (b->lvl_reg && now < latest &&
+            (!(s->sampled_press & (1u << btn)) || (s->regs[3] & b->ev_bit))) {
+            nano7_timer_mod(s->release_timer[btn],
+                            MIN(latest, now + PMU_RELEASE_POLL_MS * 1000000LL));
+            return;
+        }
     }
     if (btn == NANO7_BTN_VOLUP || btn == NANO7_BTN_VOLDOWN) {
         /* GPIOButtonManagerTask (0x080de2cc): both edges, 10 ms debounce,
@@ -305,6 +344,7 @@ void nano7_pmu_button(int btn, bool pressed)
                 pressed ? "pressed" : "released");
         return;
     }
+    pending = pmu_pending(s);
     if (pressed) {
         s->regs[b->lvl_reg] &= ~b->lvl_bit;
         s->regs[0x7e] |= b->ev_bit;
@@ -317,6 +357,12 @@ void nano7_pmu_button(int btn, bool pressed)
             nano7_now_ns() / 1e9, b->name,
             pressed ? "pressed" : "released");
     pmu_line(s);
+    /* The guest clears the GPIO edge when arming the input at boot. An
+     * earlier accelerometer event can keep the PMU line low past that
+     * clear. Latch the new button transition even on an asserted line. */
+    if (pending) {
+        nano7_gpio_latch_event(NANO7_GPIO_PMU_IRQ);
+    }
 }
 
 static void pmu_release(Nano7PmuState *s, int btn)
@@ -412,10 +458,20 @@ bool nano7_pmu_key(int qcode, bool down)
     return true;
 }
 
+static int pmu_pre_load(void *opaque)
+{
+    Nano7PmuState *s = opaque;
+
+    memset(s->press_ns, 0, sizeof(s->press_ns));
+    s->sampled_press = 0;
+    return 0;
+}
+
 static const VMStateDescription vmstate_pmu = {
     .name = "nano7-pmu",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
+    .pre_load = pmu_pre_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT8_ARRAY(regs, Nano7PmuState, 256),
         VMSTATE_UINT8(ptr, Nano7PmuState),
@@ -426,6 +482,8 @@ static const VMStateDescription vmstate_pmu = {
         VMSTATE_TIMER_PTR(script_timer, Nano7PmuState),
         VMSTATE_TIMER_PTR_ARRAY(release_timer, Nano7PmuState,
                                 NANO7_BTN_COUNT),
+        VMSTATE_INT64_ARRAY_V(press_ns, Nano7PmuState, NANO7_BTN_COUNT, 2),
+        VMSTATE_UINT8_V(sampled_press, Nano7PmuState, 2),
         VMSTATE_END_OF_LIST()
     }
 };

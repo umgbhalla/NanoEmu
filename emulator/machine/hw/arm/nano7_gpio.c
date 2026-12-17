@@ -240,6 +240,21 @@ void nano7_gpio_set_level(unsigned n, int level)
     w->level = level ? w->level | bit : w->level & ~bit;
 }
 
+void nano7_gpio_latch_event(unsigned n)
+{
+    Nano7GpioState *s = gpio_singleton;
+    unsigned g, bit;
+
+    if (!s || n >= GPIO_PINS) {
+        return;
+    }
+    gpio_map(n, &g, &bit);
+    if (g < GPIO_GROUPS) {
+        s->pend[g] |= 1u << bit;
+        gpio_update(s);
+    }
+}
+
 static const VMStateDescription vmstate_gpio_bank = {
     .name = "nano7-gpio-bank",
     .version_id = 1,

@@ -118,6 +118,8 @@ typedef struct Nano7UiState {
     const uint32_t *frame;      /* the LCD's panel frame (240x432 XRGB) */
     const uint32_t *lcd;        /* the LCD frame even while dark */
     bool dark;                  /* panel powered off (iPod asleep) */
+    QEMUTimer *standby_timer;    /* retain normal sleep in assisted runs */
+    bool standby_held;
     uint32_t *out;              /* rendered console surface */
     int rot;                    /* clockwise degrees: 0, 90, 180, 270 */
     int zoom;                   /* 1..UI_ZOOM_MAX */
@@ -166,7 +168,7 @@ static void ui_set_paused(bool on)
         qemu_clock_enable(QEMU_CLOCK_VIRTUAL, true);
         nano7_clock_set_speed(0);   /* no guest time passes while paused */
     } else {
-        nano7_clock_set_speed(ui->ff_speed);
+        nano7_clock_set_speed(ui->standby_held ? 0 : ui->ff_speed);
         resume_all_vcpus();
     }
     ui->paused = on;
@@ -574,11 +576,44 @@ bool nano7_ui_frame_at_console(const uint32_t *frame)
     return true;
 }
 
+static void ui_hold_standby(void *opaque)
+{
+    if (ui->dark) {
+        ui->standby_held = true;
+        nano7_clock_set_speed(0);
+        fprintf(stderr, "[nano7-ui] display standby held\n");
+    }
+}
+
+void nano7_ui_wake_input(void)
+{
+    if (!ui || !ui->standby_timer) {
+        return;
+    }
+    timer_del(ui->standby_timer);
+    if (ui->standby_held) {
+        ui->standby_held = false;
+        if (!ui->paused) {
+            nano7_clock_set_speed(ui->ff_speed);
+        }
+        fprintf(stderr, "[nano7-ui] display standby released\n");
+    }
+}
+
 void nano7_ui_set_display(bool on)
 {
     if (ui && ui->dark == on) {
         ui->dark = !on;
         ui->frame = on ? ui->lcd : NULL;
+        if (on) {
+            nano7_ui_wake_input();
+        } else if (ui->standby_timer && ui->lcd) {
+            /* Let the guest finish switching off the panel. Stop advancing
+             * its clock before the later PMU power-off sequence, whose
+             * hardware restart is unavailable to the assisted boot. */
+            timer_mod(ui->standby_timer,
+                      qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 250);
+        }
         fprintf(stderr, "[nano7-ui] display %s\n", on ? "on" : "off");
         ui_render();
     }
@@ -629,9 +664,9 @@ static void ui_map_skin(int64_t u, int64_t v, int64_t range, int *px, int *py)
  * press that began off the screen), false = it is a touch */
 bool nano7_ui_pointer_button(bool down)
 {
-    int px, py, hit;
+    int px, py, hit = NANO7_SKIN_SCREEN;
 
-    if (!ui || !ui->skin) {
+    if (!ui) {
         return false;
     }
     if (!down) {
@@ -646,7 +681,7 @@ bool nano7_ui_pointer_button(bool down)
         }
         return c != 0;
     }
-    if (ui->ptr_panel) {
+    if (ui->skin && ui->ptr_panel) {
         hit = nano7_skin_panel_hit(ui->pan_x, ui->pan_y);
         fprintf(stderr, "[nano7-ui] panel press at (%.0f, %.0f) -> %d\n",
                 ui->pan_x, ui->pan_y, hit);
@@ -673,12 +708,15 @@ bool nano7_ui_pointer_button(bool down)
             ui_render();
             return true;
         }
-    } else {
+    } else if (ui->skin) {
         hit = nano7_skin_hit(ui->ptr_x, ui->ptr_y, &px, &py);
     }
     if (hit == NANO7_SKIN_SCREEN) {
-        ui->capture = 0;
-        return false;
+        if (!ui->dark || !ui->standby_timer) {
+            ui->capture = 0;
+            return false;
+        }
+        hit = NANO7_BTN_HOME;
     }
     if (hit == NANO7_SKIN_NONE) {
         ui->capture = 2;
@@ -953,7 +991,7 @@ static void ui_fkey(int qcode)
         break;
     case Q_KEY_CODE_F6:
         ui->ff_speed = ui->ff_speed >= 4 ? 1 : ui->ff_speed * 2;
-        if (!ui->paused) {
+        if (!ui->paused && !ui->standby_held) {
             nano7_clock_set_speed(ui->ff_speed);
         }
         fprintf(stderr, "[nano7-ui] speed %dx\n", ui->ff_speed);
@@ -1009,7 +1047,7 @@ static void ui_cmd_run(int cmd, int arg)
         break;
     case NANO7_UI_SPEED:
         ui->ff_speed = arg == 2 || arg == 4 ? arg : 1;
-        if (!ui->paused) {
+        if (!ui->paused && !ui->standby_held) {
             nano7_clock_set_speed(ui->ff_speed);
         }
         fprintf(stderr, "[nano7-ui] speed %dx\n", ui->ff_speed);
@@ -1160,7 +1198,7 @@ static void ui_key_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         return;
     }
     if (qcode == Q_KEY_CODE_TAB) {      /* hold to fast-forward */
-        if (ui->paused) {
+        if (ui->paused || ui->standby_held) {
             return;
         }
         nano7_clock_set_speed(key->down ? 4 : ui->ff_speed);
@@ -1196,6 +1234,9 @@ void nano7_ui_init(const char *state_dir, const char *screens_dir,
     qemu_mutex_init(&ui_cmd_lock);
     ui_cmd_bh = qemu_bh_new(ui_cmd_bh_fn, NULL);
     ui_tap_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, ui_tap_release, NULL);
+    if (!save_states && g_strcmp0(getenv("NANO7_HOLD_STANDBY"), "1") == 0) {
+        ui->standby_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, ui_hold_standby, NULL);
+    }
 #ifdef CONFIG_DARWIN
     nano7_macmenu_init();       /* native menu bar once SDL is up */
 #endif

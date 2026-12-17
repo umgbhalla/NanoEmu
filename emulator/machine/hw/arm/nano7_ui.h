@@ -21,6 +21,7 @@ bool nano7_ui_frame_at_console(const uint32_t *frame);
 /* the panel's power (PMU reg 0x10: 0 while the iPod sleeps): off = the
  * screen is drawn black */
 void nano7_ui_set_display(bool on);
+void nano7_ui_wake_input(void);
 /* re-render the console (the usage HUD changed) */
 void nano7_ui_redraw(void);
 /* reload the boot state (F1); false if it was not saved yet */
