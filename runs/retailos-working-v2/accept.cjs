@@ -89,6 +89,7 @@ const boot = spawn('./reproduce-here.sh', [], { cwd: here, env, stdio: ['ignore'
 const fd = fs.openSync(launchLog, 'w', 0o600);
 const presentations = new Map();
 const consoleChecks = new Map();
+const completedDumps = new Set();
 const cases = {};
 const metrics = [];
 const closed = new Promise(resolve => boot.once('close', resolve));
@@ -129,6 +130,8 @@ function logBytes(bytes) {
     }
     const c = /console (\d+) (match|mismatch)/.exec(line);
     if (c) consoleChecks.set(Number(c[1]), c[2] === 'match');
+    const dump = /-> frames\/screen-(\d{7})\.ppm$/.exec(line);
+    if (dump) completedDumps.add(Number(dump[1]));
   }
 }
 boot.stdout.on('data', logBytes);
@@ -320,6 +323,12 @@ async function auditTransition(app, action, finish, label) {
   // The last PPM write follows publication in the same QEMU callback.
   await sleep(140);
   const end = lastPresent;
+  // Console verification and the closed PPM may still be in the log pipe
+  // when its preceding present line has already arrived.
+  if (!fault && end > start) {
+    await until(() => consoleChecks.has(end) && completedDumps.has(end),
+      `No completed console and PPM for frame ${end}`);
+  }
   const dest = path.join(out, 'A8', app, label);
   fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
   const results = [];
