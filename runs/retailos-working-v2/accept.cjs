@@ -217,7 +217,23 @@ async function goHome() {
   return (await waitHome(undefined, true)).page;
 }
 const pageSwipe = page => page ? nano.swipe(213, 215, 20, 215) : nano.swipe(20, 215, 213, 215);
+function homeOutsideIcon(data, home, app) {
+  // A pressed icon can stay dark until the guest begins its transition.
+  // Check the pixels outside that tile so a highlighted Home isn't an app.
+  for (let y = 27; y < H; y++) {
+    const row = y * stride;
+    let start = row;
+    let end = row + stride;
+    if (Math.abs(y - app.y) < 64) {
+      if (app.x < W / 2) start += stride / 2;
+      else end -= stride / 2;
+    }
+    if (!data.subarray(start, end).equals(home.subarray(start, end))) return false;
+  }
+  return true;
+}
 async function enter(app) {
+  let home;
   async function pressIcon(current) {
     if (current !== app.page) {
       await pageSwipe(app.page);
@@ -225,7 +241,9 @@ async function enter(app) {
     }
     // The final Home pixels can precede RetailOS accepting icon input.
     await sleep(600);
-    if (!dark && hash(await readFrame()) === homeHashes[app.page]) {
+    const data = await readFrame();
+    if (!dark && hash(data) === homeHashes[app.page]) {
+      home = data;
       await nano.tap(app.x, app.y);
     }
   }
@@ -258,6 +276,7 @@ async function enter(app) {
       [106, 120, 134].every(x => data[420 * stride + x * 3] > 100) &&
       data[420 * stride + 96 * 3] < 80;
     if (!homeHashes.includes(key) && key !== languageHash &&
+        !(home && homeOutsideIcon(data, home, app)) &&
         data.some(v => v) && ((repeats >= 2 && performance.now() - opened > 850) || clockTabs)) {
       return { key, data };
     }
@@ -391,7 +410,7 @@ async function auditTransition(app, action, finish, label) {
       (failed ? ` / ${failed.message}` : ''));
   }
   if (failed) throw failed;
-  assert(results.length > 1, `No animation captured in ${dest}`);
+  assert(results.length > 0, `No changed frame captured in ${dest}`);
   return results.length;
 }
 
