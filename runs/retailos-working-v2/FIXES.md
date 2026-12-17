@@ -18,8 +18,8 @@ controls around the display or use the Device menu. H is Home, P is
 Sleep/Wake, Space is Play/Pause, and Up and Down control volume.
 `NANO7_FRAME=0` opens the display by itself.
 The native launcher enables CoreAudio and leaves frame dumping off. The
-assisted launcher holds guest time during display standby. Press Home or
-Sleep/Wake, or click the dark display, to wake it.
+assisted launcher pauses the guest CPU and clock during display standby.
+Press Home or Sleep/Wake, or click the dark display, to wake it.
 `HOST_AUDIO=0` disables host audio. `ICOUNT=shift=0,sleep=on` restores the old
 instruction-count clock mode.
 
@@ -60,6 +60,10 @@ sets the MBX ID, and enables the touch interrupt mask after the first OS
 window commit. Each process starts from a fresh data volume. NAND, FTL,
 persistent snapshots and IPSW-only cold boot remain outside this model.
 
+The launcher prints the private `nano7-run-*` directory. Its `boot.err` logs
+button events, touch boundaries and display changes. Guest aborts also
+record registers, the fault instruction and a short stack window.
+
 Keep the inputs, `nano7-run-*` and `accept-out/` private. They contain live
 memory, derived disk content, or screen and diagnostic captures. Git ignores
 these inputs and outputs. The local branch is `retailos-stable`. `origin`
@@ -78,7 +82,8 @@ points to the [umgbhalla fork](https://github.com/umgbhalla/NanoEmu) and
 | AppKit and audio | Install native menus on the main thread. Activate the CoreAudio voice after the guest primes the PCM buffer. Keep the system pointer visible when Cocoa takes absolute mouse input. | The native app reached Home with CoreAudio configured and the cursor option enabled. A synthetic I2S test passed 7,000 stereo PCM frames to the QEMU WAV backend and its output matched the I2S capture byte for byte. RetailOS media playback still needs a known track in its library. |
 | Cocoa presentation | AppKit now draws from one immutable bitmap copied under QEMU's display lock. Pixman owns each console surface through resize, and replacement surfaces are filled before publication. PPM export writes visible row bytes only. | The native case produced a packed 367 × 644 PPM and its 240 × 432 Home crop matched the guest reference. |
 | Physical buttons | Apply pointer edges at input sync, after the absolute coordinates arrive. Latch a PMU interrupt for a new button transition even if another event holds the line low. Preserve a short press until the firmware samples the level, with a bounded timeout. | The native case delivered both edges for each of the five buttons. Power blanked the panel and Home woke it. `verify-pmu.py` covers an asserted line, delayed sampling and an unacknowledged button. |
-| Display standby | After a long idle period, RetailOS polls for DRAM retention and then enters a PMU power-off wait. Emulate the DRAM handshake. In assisted runs hold the clock while the panel is asleep and restore it on Home or Power input. A click on the dark panel also wakes the native window. | The live blank window was stuck first at `0x22001524`, then at `0x22000230` after DRAM retention was modeled. A5 checks that guest time stays held, then wakes the panel and opens three apps. Full PMU power-off and cold restart remain unimplemented. |
+| Display standby | After a long idle period, RetailOS polls for DRAM retention and enters a PMU power-off wait. Emulate the DRAM handshake. In assisted runs pause the guest CPU and clock while the panel is asleep. Home, Power or a click on the dark panel resumes them. | With frozen guest time alone, an idle firmware delay loop used 97.4% of one Mac core. Pausing the guest CPU brought that to 0.8% in a native test. Home woke the panel from the held state. Full PMU power-off and cold restart remain unimplemented. |
+| Home triple-click | The RAM capture redirected RetailOS's Accessibility handler into the installed NanoApps resident. The launcher restores the original control flow before initializing a fresh heap. | Two owner sessions aborted with the resident hook as a register target. Three timed Home presses reached the restored RetailOS handler at `0x08241750` and the verification opened Music afterwards. |
 | Boot clock callback | Profiling could delay early initialization until TCClock delivered a notification before its receiver was initialized. The fixed launcher skips a null receiver after the clock cache has been updated. | The original sampled failure had R0=0 at `0x084a05ec`. The profiled launch with the guard reached the first LCD commit. |
 | Disk and clock | The assisted guest used a Node/GDB stop for each block read and write. The normal launcher now uses a local sparse image and a bounded MMIO block device. The native and test launchers use the wall-clock QEMU mode. | The model logged in-process reads and writes. The short speed probe reached all three visual endpoints. |
 
