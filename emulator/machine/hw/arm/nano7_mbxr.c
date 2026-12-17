@@ -1550,6 +1550,11 @@ void mbxr_doorbell(MbxR *r, uint32_t v)
                 }
                 fputc('\n', stderr);
             }
+            if (i < n && (s[i] >> 28) == 0x8) {
+                /* A state-only packet can precede a VGP upload in the same
+                 * segment. Let the command parser consume the upload. */
+                continue;
+            }
             draw_cmd(r, &s[i], n - i);
             i = n;                              /* vertices to the end */
         } else if (w == 0xf0000000) {
@@ -1983,7 +1988,36 @@ static bool load_tex(MbxR *r, const uint32_t *core, const MbxTex *t,
     if (t->w[0] & TEX_PVRTC) {
         return load_tex_pvrtc(r, core, t, h);
     }
+    /* RetailOS blits a completed scanout buffer back as a linear texture
+     * during full-screen transitions. In this descriptor the upper six
+     * bits of the address field hold the pitch in groups of 16 pixels.
+     * Only the observed 240x432 scanout descriptor is decoded here. */
+    if (TEX_FMT(t->w[0]) == 0x18 && t->w[2] == 0xd6887610 &&
+        ((t->w[1] >> 18) & 0x3f) == 15) {
+        unsigned count = 240 * 432;
+        g_autofree uint32_t *pixels = g_new(uint32_t, count);
+
+        va = (t->w[1] & 0x3ffff) << 7;
+        if (!gpu_rw(core, va, pixels, count * 4, false)) {
+            return false;
+        }
+        for (x = 0; x < count; x++) {
+            pixels[x] = le32_to_cpu(pixels[x]) | 0xff000000u;
+        }
+        h->w = 240;
+        h->h = 432;
+        h->nlev = 1;
+        h->clamp_s = h->clamp_t = true;
+        h->linear = t->w[1] & TEX_BILINEAR;
+        h->texel = g_steal_pointer(&pixels);
+        memcpy(h->key, t->w, sizeof(h->key));
+        return true;
+    }
     if (!mbxr_tex_params(r, t, &lw, &lh, &bpp)) {
+        if (getenv("NANO7_MBX_JOBS")) {
+            fprintf(stderr, "[nano7-mbxr] texture descriptor %08x %08x %08x\n",
+                    t->w[0], t->w[1], t->w[2]);
+        }
         return false;
     }
     h->w = 1u << lw;
@@ -2241,7 +2275,7 @@ static inline int tex_wrap(int i, int n, bool clamp)
 
 static uint32_t sample_level(const HostTex *tx, unsigned l, float u, float v)
 {
-    int w = 1 << tx->lw[l], h = 1 << tx->lh[l];
+    int w = MAX(tx->w >> l, 1), h = MAX(tx->h >> l, 1);
     const uint32_t *t = tx->texel + tx->off[l];
     bool cs = tx->clamp_s, ct = tx->clamp_t;
     int x0, y0, x1, y1, k;
