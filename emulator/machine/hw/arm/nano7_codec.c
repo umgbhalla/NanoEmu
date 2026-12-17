@@ -47,6 +47,7 @@ typedef struct Nano7CodecState {
     uint8_t tx[SSP_MAX_XFER], rx[SSP_MAX_XFER];
     uint32_t tx_len, tx_want, rx_len, rx_pos;
     bool busy;
+    uint32_t pio_n;             /* polled byte-at-a-time transfer (0x083f5086) */
     uint8_t creg[0x10000];      /* codec register file */
     uint64_t writes, reads;
     unsigned log_lines;
@@ -114,6 +115,41 @@ static void ssp_xfer_done(void *opaque)
     ssp_update(s);
 }
 
+/* Polled mode (0x083f5086, no START): the driver writes one TX byte, then
+ * spins on the RX level (+0x08 bits 15:11) and reads one byte back. Model it
+ * byte by byte. The fifth byte carries the read reply or first write. */
+static void ssp_pio_byte(Nano7CodecState *s, uint8_t v)
+{
+    uint8_t *t = s->tx, reply = 0;
+    uint32_t i = s->pio_n;
+
+    if (i < SSP_MAX_XFER) {
+        t[i] = v;
+        s->pio_n++;
+    }
+    if (i >= 4 && i < SSP_MAX_XFER && (t[0] == 0x6c || t[0] == 0x6d)) {
+        bool multi = t[0] == 0x6c && (t[2] & 0x80) && t[3];
+        uint16_t reg = t[1] << 8 | (multi ? t[2] & 0x7f : t[2]);
+
+        if (t[0] == 0x6d && i == 4) {
+            reply = codec_read(s, reg);
+            s->reads++;
+            codec_log(s, "R", reg, reply);
+        } else if (t[0] == 0x6c && (i == 4 || (multi && i - 4 <= t[3]))) {
+            reg += multi ? i - 4 : 0;
+            s->creg[reg] = v;
+            s->writes++;
+            codec_log(s, "W", reg, v);
+        }
+    }
+    if (s->rx_pos >= s->rx_len) {
+        s->rx_len = s->rx_pos = 0;
+    }
+    if (s->rx_len < SSP_MAX_XFER) {
+        s->rx[s->rx_len++] = reply;
+    }
+}
+
 static uint64_t ssp_read(void *opaque, hwaddr off, unsigned size)
 {
     Nano7CodecState *s = opaque;
@@ -137,6 +173,7 @@ static void ssp_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
     case 0x00:
         if (v & 0xc) {                  /* flush FIFOs */
             s->rx_len = s->rx_pos = 0;
+            s->pio_n = 0;
         }
         break;
     case 0x04:
@@ -144,6 +181,7 @@ static void ssp_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
             s->tx_want = MIN(s->regs[0x4c / 4] ? s->regs[0x4c / 4] :
                              s->regs[0x34 / 4], SSP_MAX_XFER);
             s->tx_len = 0;
+            s->pio_n = 0;
             s->busy = true;
             s->flags |= ST_TXREQ;
         }
@@ -151,8 +189,15 @@ static void ssp_write(void *opaque, hwaddr off, uint64_t value, unsigned size)
     case 0x08:
         s->flags &= ~v;
         break;
+    case 0x0c:
+        if ((v ^ old) & 2) {            /* chip select changed: new command */
+            s->pio_n = 0;
+        }
+        break;
     case 0x10:
-        if (s->busy && s->tx_len < s->tx_want) {
+        if (!s->busy) {
+            ssp_pio_byte(s, v);
+        } else if (s->tx_len < s->tx_want) {
             s->tx[s->tx_len++] = v;
             if (s->tx_len == s->tx_want) {
                 s->flags &= ~ST_TXREQ;
@@ -183,7 +228,7 @@ static int codec_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_codec = {
     .name = "nano7-codec",
-    .version_id = 1,
+    .version_id = 2,
     .minimum_version_id = 1,
     .post_load = codec_post_load,
     .fields = (const VMStateField[]) {
@@ -198,6 +243,7 @@ static const VMStateDescription vmstate_codec = {
         VMSTATE_UINT32(rx_pos, Nano7CodecState),
         VMSTATE_BOOL(busy, Nano7CodecState),
         VMSTATE_BUFFER(creg, Nano7CodecState),
+        VMSTATE_UINT32_V(pio_n, Nano7CodecState, 2),
         VMSTATE_END_OF_LIST()
     }
 };
