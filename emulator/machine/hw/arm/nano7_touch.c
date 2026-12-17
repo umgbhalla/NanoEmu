@@ -157,7 +157,9 @@ static void tp_queue(Nano7TouchState *s, uint8_t state, int px, int py)
     r = &s->q[(s->q_head + s->q_n++) % TP_QUEUE];
 fill:
     tp_fill(r, state, px, py);
-    if (s->reports++ < 64) {
+    /* Keep the endpoints for crash diagnosis. Avoid logging every move
+     * once the initial touch path has been exercised. */
+    if (s->reports++ < 64 || state != 4) {
         fprintf(stderr, "[nano7-touch] t=%.3f s %s at (%d, %d) raw (%d, %d)\n",
                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
                 state == 3 ? "down" : state == 4 ? "move" : "up", px, py,
