@@ -192,14 +192,15 @@ async function waitHome(page, retry = false) {
   return until(async () => {
     const data = await readFrame();
     const found = homeHashes.indexOf(hash(data));
-    if (found < 0 && performance.now() >= dismissAfter && hasBackTip(data)) {
+    const prompt = found < 0 && knownPrompt(data);
+    if (prompt && performance.now() >= dismissAfter) {
       dismissAfter = performance.now() + 750;
-      await nano.tap(120, 244);
+      await dismissPrompt(prompt);
     }
     if (!dark && found >= 0 && (page === undefined || page === found)) {
       return { data, page: found };
     }
-    if (retry && found < 0 && performance.now() >= retryAt) {
+    if (retry && found < 0 && !prompt && performance.now() >= retryAt) {
       retryAt = performance.now() + 2400;
       await nano.key('h', 260);
     }
@@ -211,6 +212,29 @@ function hasBackTip(data) {
   return [11, 228].every(x => sample(x, 211)[0] > 190) &&
     [30, 210].every(x => blue(sample(x, 212))) &&
     sample(30, 227)[0] > 100;
+}
+function knownPrompt(data) {
+  if (hasBackTip(data)) return 'Back-swipe tip';
+  // Match the bright core of the English Timer Done title. The modal
+  // dims the app beneath it, so the title mask survives background changes.
+  const title = Buffer.alloc(104 * 17);
+  let n = 0;
+  for (let y = 176; y < 193; y++) {
+    for (let x = 68; x < 172; x++) {
+      const i = y * stride + x * 3;
+      title[n++] = data[i] >= 235 && data[i + 1] >= 235 && data[i + 2] >= 235;
+    }
+  }
+  if (dotHash(title) === 'eb65a3da99d6fc8f7b532a1e332c384468e1779bf96cfc61af4b2bcf2d04a915') {
+    return 'Timer Done';
+  }
+}
+async function dismissPrompt(prompt) {
+  const tap = [120, 244];
+  await nano.tap(...tap);
+  fs.appendFileSync(path.join(out, 'ui-prompts.jsonl'), JSON.stringify({
+    ms: Math.round(performance.now() - started), prompt, tap,
+  }) + '\n');
 }
 async function goHome() {
   // Pushing H when already at Home page two returns to page one. Use the
@@ -274,9 +298,10 @@ async function enter(app) {
   return until(async () => {
     const data = await readFrame();
     const key = hash(data);
-    if (hasBackTip(data)) {
+    const prompt = knownPrompt(data);
+    if (prompt) {
       if (performance.now() >= dismissAt) {
-        await nano.tap(120, 244);
+        await dismissPrompt(prompt);
         dismissAt = performance.now() + 750;
       }
       return;
