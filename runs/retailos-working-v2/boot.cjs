@@ -188,7 +188,30 @@ if(probeCodecPio && pc===0x083f4f54){
   await ok('z0,83f4f54,2');
   continue;
 }
-if(pc===0x82f390c){let r=[...Array(17)].map((_,i)=>hex(buf.readUInt32LE(4*i)));console.log('ABORT regs',r.join(' '));console.log('ABORT sp_abt stack',await cmd('m'+hex(reg(13)-64)+',80'));if(reg(2)>0x08000040&&reg(2)<0x0bffffc0)console.log('ABORT around r2',await cmd('m'+hex(reg(2)-64)+',80'));process.exitCode=1;await ok('z0,'+hex(pc)+',2');continue}
+if(pc===0x82f390c){
+  const report=line=>{
+    console.log(line);
+    errorLog.write(line+'\n');
+  };
+  const dump=async(label,start,size)=>{
+    // Read only guest RAM. An invalid register may point at MMIO.
+    if(![[0x08000000,0x0c000000],[0x22000000,0x22040000]].some(([base,end])=>
+      start>=base&&start+size<=end))return;
+    const data=await cmd('m'+hex(start)+','+hex(size));
+    report(`ABORT ${label} 0x${hex(start)} ${data}`);
+  };
+  const faultPc=(lr-8)>>>0;
+  const ip=(reg(12)&~1)>>>0;
+  report('ABORT regs '+Array.from({length:17},(_,i)=>hex(reg(i))).join(' '));
+  report(`ABORT fault PC 0x${hex(faultPc)} from LR_abt 0x${hex(lr)}`);
+  await dump('around fault PC',faultPc-16,32);
+  await dump('around r12',ip-16,32);
+  await dump('sp_abt stack',reg(13)-64,128);
+  await dump('around r2',reg(2)-64,128);
+  process.exitCode=1;
+  await ok('z0,'+hex(pc)+',2');
+  continue;
+}
 if(process.env.VERBOSE&&calls[hex(pc)]<900)console.log(hex(pc),[reg(0),n,count,addr,lr].map(hex).join(' '));
 
 if(pc===0x813f574){
