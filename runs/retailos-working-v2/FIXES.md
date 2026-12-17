@@ -20,6 +20,8 @@ Sleep/Wake, Space is Play/Pause, and Up and Down control volume.
 The native launcher enables CoreAudio and leaves frame dumping off. The
 assisted launcher pauses the guest CPU and clock during display standby.
 Press Home or Sleep/Wake, or click the dark display, to wake it.
+The status bar uses the Mac's local time. The local RTC keeps running during
+guest standby. `NANO7_RTC=snapshot` restores the deterministic test clock.
 `HOST_AUDIO=0` disables host audio. `ICOUNT=shift=0,sleep=on` restores the old
 instruction-count clock mode.
 
@@ -61,8 +63,19 @@ window commit. Each process starts from a fresh data volume. NAND, FTL,
 persistent snapshots and IPSW-only cold boot remain outside this model.
 
 The launcher prints the private `nano7-run-*` directory. Its `boot.err` logs
-button events, touch boundaries and display changes. Guest aborts also
-record registers, the fault instruction and a short stack window.
+button events, touch boundaries, display changes and QEMU shutdown causes.
+Guest aborts also record registers, the fault instruction and a short stack
+window. The launcher prints the resulting QEMU exit code or signal.
+
+### Add files
+
+Put files directly in the kit's `Files/` folder and reopen the window.
+`NANO7_FILES=/path/to/folder ./run-window.sh` uses a different source folder.
+The launcher uses Python 3 to copy regular files into the root of the new
+`nano7-run-*/retail-disk.raw` FAT32 partition before QEMU starts. It skips
+subfolders and Mac metadata files. Each new session rebuilds this image
+from the source folder. The Music app requires a synced iTunes library to
+list and play tracks. The file drop only writes the FAT32 volume.
 
 Keep the inputs, `nano7-run-*` and `accept-out/` private. They contain live
 memory, derived disk content, or screen and diagnostic captures. Git ignores
@@ -81,11 +94,14 @@ points to the [umgbhalla fork](https://github.com/umgbhalla/NanoEmu) and
 | SPI0 codec | A codec byte write in polled mode does not send START. The model now provides an RX byte and reports RX level without waiting for START. | `verify-spi.py` reproduces the missing RX byte against the original app and passes against the fixed app. For a firmware-level reproduction, `CODEC_PIO_PROBE=1` selects the real polled branch for the first read of register `0x007b`. The original app spins at `0x083f50aa` while the fixed build completes the read and boots. The original user gesture remains unknown. Port 2 touch traffic uses START in the tested loader and report flows. Its no-START path is unimplemented. |
 | AppKit and audio | Install native menus on the main thread. Activate the CoreAudio voice after the guest primes the PCM buffer. Keep the system pointer visible when Cocoa takes absolute mouse input. | The native app reached Home with CoreAudio configured and the cursor option enabled. A synthetic I2S test passed 7,000 stereo PCM frames to the QEMU WAV backend and its output matched the I2S capture byte for byte. RetailOS media playback still needs a known track in its library. |
 | Cocoa presentation | AppKit now draws from one immutable bitmap copied under QEMU's display lock. Pixman owns each console surface through resize, and replacement surfaces are filled before publication. PPM export writes visible row bytes only. | The native case produced a packed 367 × 644 PPM and its 240 × 432 Home crop matched the guest reference. |
+| Exit diagnostics | The machine records the QEMU shutdown cause and the launcher records the process exit. | The latest A8 log records `host-signal` with exit status 0 when acceptance stops the emulator. |
 | Physical buttons | Apply pointer edges at input sync, after the absolute coordinates arrive. Latch a PMU interrupt for a new button transition even if another event holds the line low. Preserve a short press until the firmware samples the level, with a bounded timeout. | The native case delivered both edges for each of the five buttons. Power blanked the panel and Home woke it. `verify-pmu.py` covers an asserted line, delayed sampling and an unacknowledged button. |
 | Display standby | After a long idle period, RetailOS polls for DRAM retention and enters a PMU power-off wait. Emulate the DRAM handshake. In assisted runs pause the guest CPU and clock while the panel is asleep. Home, Power or a click on the dark panel resumes them. | With frozen guest time alone, an idle firmware delay loop used 97.4% of one Mac core. Pausing the guest CPU brought that to 0.8% in a native test. Home woke the panel from the held state. Full PMU power-off and cold restart remain unimplemented. |
 | Home triple-click | The RAM capture redirected RetailOS's Accessibility handler into the installed NanoApps resident. The launcher restores the original control flow before initializing a fresh heap. | Two owner sessions aborted with the resident hook as a register target. Three timed Home presses reached the restored RetailOS handler at `0x08241750` and the verification opened Music afterwards. |
 | Boot clock callback | Profiling could delay early initialization until TCClock delivered a notification before its receiver was initialized. The fixed launcher skips a null receiver after the clock cache has been updated. | The original sampled failure had R0=0 at `0x084a05ec`. The profiled launch with the guard reached the first LCD commit. |
 | Disk and clock | The assisted guest used a Node/GDB stop for each block read and write. The normal launcher now uses a local sparse image and a bounded MMIO block device. The native and test launchers use the wall-clock QEMU mode. | The model logged in-process reads and writes. The short speed probe reached all three visual endpoints. |
+| Local time | The cached PMU offset in the RetailOS 39A10023 capture differed from the peripheral default. The local RTC and its cached offset now agree at boot. | The native status bar matched the Mac at 6:24 PM on startup and at 6:26 PM after wake. See `accept-out/owner-ready-verification.log` and `accept-out/owner-ready-after-idle.log`. |
+| File import | The native launcher stages files directly in its new offline image. The existing patch output remains available for the separate NAND workflow. | `accept-out/staged-files-final.log` records byte-for-byte FAT reads of files with a long name and Unicode, a file spanning more than one cluster, and an empty file. |
 
 Before removing the original Clock work-around, a trace confirmed that
 preventing the stale write alone avoided the allocator abort. The register
@@ -124,6 +140,10 @@ compositing faults. The tests sample the guest framebuffer through QMP and
 compare its console surface. A different artifact can still require a
 separate visual detector or hardware reference. Each run prints and writes
 its evidence path and produces an `accept-out/.../summary.json`.
+The current build checked 969 changed frames with the local RTC enabled and
+reported no failures. The same regression checker rejected 128 of the
+owner's 472 original frames. See `accept-out/a8-local-clock-final.log` and
+`accept-out/a8-original-472-regression.log`.
 
 `--wake` leaves the dark guest in retained standby for two wall minutes
 before sending a click. `--home-triple` checks that a rapid Home sequence
@@ -132,14 +152,19 @@ reaches the restored RetailOS handler and then opens Music.
 
 | Probe | Original guest / wall seconds | Fixed guest / wall seconds |
 | --- | ---: | ---: |
-| Home swipe | 0.596 / 0.776 | 0.774 / 0.775 |
-| Settings launch | 2.260 / 3.600 | 2.465 / 2.465 |
-| Music launch | 2.106 / 2.744 | 2.587 / 2.587 |
+| Home swipe | 0.596 / 0.776 | 0.795 / 0.796 |
+| Settings launch | 2.260 / 3.600 | 3.218 / 3.218 |
+| Music launch | 2.106 / 2.744 | 2.621 / 2.621 |
 
 The original profile shows QEMU's GDB packet handling during boot. The
 fixed boot uses in-process reads and writes. The fixed guest clock follows
 wall time between the measured visual endpoints. These probes do not measure
 animation frame rate.
+
+The final standalone A6 run completed 900 wall seconds with seed `3910023`.
+It logged 572 random gestures and 144 app launches. All 12,063 checked LCD
+publications matched the console. See `accept-out/soak-final-timer.log` and
+`accept-out/focused-Pex4vR/`.
 
 The supplied blank-volume boot showed eight distinct Home icons across two
 pages. A2 retains the requested twelve-app requirement and reports the actual
@@ -148,3 +173,5 @@ Settings and Clock. The conditional Voice Memos icon requires a supported
 microphone or existing recordings in the guest. Audiobooks and iTunes U
 require synced content. The Apple guide lists eight default icons and these
 three conditional icons. [Apple iPod nano user guide, pages 5–6](https://cdsassets.apple.com/live/6GJYWVAV/user/ma1624_ipod_nano_2015_user_guide.pdf#page=6)
+
+With A2 reporting 8/12, the three consecutive full-suite passes remain open.
