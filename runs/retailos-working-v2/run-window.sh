@@ -11,4 +11,5 @@ esac
 export ICOUNT="${ICOUNT:-off}"
 export HOST_AUDIO="${HOST_AUDIO-1}"
 export NANO7_FRAME="${NANO7_FRAME:-1}"
+export NANO7_RTC="${NANO7_RTC:-local}"
 exec ./reproduce-here.sh

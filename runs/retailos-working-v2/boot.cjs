@@ -13,6 +13,8 @@ const dir=fs.mkdtempSync(path.resolve('nano7-run-'));process.chdir(dir); console
 const name='boot',sock='local-'+process.pid+'.sock';
 const legacyDisk=process.env.LEGACY_DISK==='1';
 const probeCodecPio=process.env.CODEC_PIO_PROBE==='1';
+const rtc=process.env.NANO7_RTC||'snapshot';
+if(!/^(?:local|host|snapshot|[0-9]+)$/.test(rtc))throw Error('NANO7_RTC must be local, host, snapshot, or Unix seconds');
 fs.copyFileSync(process.env.RESET?path.resolve(__dirname,process.env.RESET):path.join(__dirname,'reset.txt'),'fat.txt');
 fs.mkdirSync('trial-state');
 const patched=Buffer.from(cap);
@@ -58,10 +60,23 @@ if(!legacyDisk){
     patched.writeUInt16LE(0x4770,entry-0x8000000+2);
   }
 }
+if(rtc==='local'){
+  // RetailOS adds this cached PMU offset to the hardware counter at boot.
+  patched.writeUInt32LE(0,0x90c0c0);
+  // Seed the cached time-of-day so it agrees with the local RTC on boot.
+  const now=new Date(), off=0xa6b7fc;
+  const year=now.getFullYear(), month=now.getMonth(), day=now.getDate();
+  const dayOfYear=(Date.UTC(year,month,day)-Date.UTC(year,0,1))/86400000;
+  patched.writeUInt16LE(year,off);
+  patched.set([month+1,day],off+2);
+  patched.writeUInt16LE(dayOfYear,off+4);
+  patched.set([0,0,now.getHours(),now.getMinutes(),now.getSeconds()],off+6);
+}
 fs.writeFileSync('prefix.bin',patched);
 fs.writeFileSync('bootrom-vrom.bin',rom);
 fs.writeFileSync('iram-region.bin',cap.subarray(0xab2170,0xab2170+0x30000));
 const args=['-M','nano7,os-image=prefix.bin,entry=0x0800002c,cpsr=0xd3,bootrom=bootrom-vrom.bin,iram-image=iram-region.bin,os-zero=0x08918220:0x08909134,os-zero-file=fat.txt,state-dir=trial-state,disp-dump=frames,pcsample-ms=400','-display',process.env.SCREEN||'none','-qmp','unix:qmp.sock,server=on,wait=off','-serial','none','-nic','none','-monitor','none','-no-reboot','-qtest','stdio','-qtest-log','/dev/null','-d','in_asm,int','-D',name+'.trace','-device','loader,addr=0x38a00c08,data=0,data-len=4','-device','loader,addr=0x38a00c6c,data=16,data-len=4','-device','loader,addr=0x3c50001c,data=0x2001ffff,data-len=4','-device','loader,addr=0x3b000fe0,data=0x30,data-len=4','-device','loader,addr=0x3b000fe4,data=9,data-len=4','-icount','shift=0,sleep=off','-S','-gdb','unix:'+sock+',server=on,wait=off'];
+if(rtc!=='snapshot')args[1]+=',rtc='+rtc;
 const ram=new Map(),hex=x=>x.toString(16),le=x=>{let b=Buffer.alloc(4);
 b.writeUInt32LE(x>>>0);
 return b};

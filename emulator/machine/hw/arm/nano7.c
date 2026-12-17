@@ -1546,7 +1546,7 @@ static void nano7_machine_class_init(ObjectClass *oc, void *data)
     object_class_property_set_description(oc, "rtc",
                                           "PMU real-time clock at start: "
                                           "snapshot (default: the OS's "
-                                          "cached time), host or Unix "
+                                          "cached time), local, host or Unix "
                                           "seconds");
     object_class_property_add_str(oc, "buttons", nano7_get_buttons,
                                   nano7_set_buttons);

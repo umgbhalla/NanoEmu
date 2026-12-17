@@ -48,8 +48,10 @@
  * Model: the counter runs on the virtual clock, started so that counter +
  * offset = the rtc= time: "snapshot" (default) = the cache's time at T0
  * (read on the first RTC read, taken as UTC), "host" = host time, or Unix
- * seconds. The offset starts at the snapshot's 0x6a090928 (also cached by
- * the OS in RAM). Reading 0x40 latches the 4 counter bytes.
+ * seconds. "local" follows the host's local clock even while the guest
+ * is paused. It starts with a zero offset, which the assisted launcher
+ * also sets in the OS cache. Other modes use the snapshot's 0x6a090928.
+ * Reading 0x40 latches the 4 counter bytes.
  * Other registers are a plain register file (0 at reset). Every register
  * touched is logged once.
  *
@@ -108,6 +110,7 @@ typedef struct Nano7PmuState {
     bool trace;                 /* NANO7_PMU_TRACE: log every access */
     int64_t rtc_base;           /* counter value at virtual time 0 */
     bool rtc_from_snapshot;     /* rtc_base still to be set from the cache */
+    bool rtc_host_local;        /* host local time instead of guest time */
     int64_t drain_ns, drain_t0; /* NANO7_BATTERY_DRAIN: span, start (guest) */
     PmuEvent script[PMU_SCRIPT_MAX];
     unsigned nscript, next;
@@ -265,6 +268,12 @@ static uint8_t pmu_read(void *opaque)
         uint32_t c = s->rtc_base + nano7_now_ns() /
                                    NANOSECONDS_PER_SECOND;
 
+        if (s->rtc_host_local) {
+            g_autoptr(GDateTime) now = g_date_time_new_now_local();
+            int64_t offset = g_date_time_get_utc_offset(now) / G_TIME_SPAN_SECOND;
+
+            c = g_date_time_to_unix(now) + offset - ldl_le_p(&s->regs[0x74]);
+        }
         stl_le_p(&s->regs[0x40], c);
     }
     pmu_log(s, r, false, s->regs[r]);
@@ -530,14 +539,18 @@ void nano7_pmu_attach(Nano7I2CBus *bus, const char *script, const char *rtc)
     s->regs[0x3f] = 0x7d;
     {
         bool snap = !rtc || !strcmp(rtc, "snapshot");
-        int64_t now = (snap || !strcmp(rtc, "host")) ? (int64_t)time(NULL) :
+        bool local = g_strcmp0(rtc, "local") == 0;
+        int64_t now = (snap || local || !strcmp(rtc, "host")) ? (int64_t)time(NULL) :
                       g_ascii_strtoll(rtc, NULL, 0);
 
         s->rtc_from_snapshot = snap;
+        s->rtc_host_local = local;
 
-        stl_le_p(&s->regs[0x74], PMU_RTC_OFFSET);
+        stl_le_p(&s->regs[0x74], local ? 0 : PMU_RTC_OFFSET);
         s->rtc_base = now - PMU_RTC_OFFSET;
-        if (!snap) {
+        if (s->rtc_host_local) {
+            fprintf(stderr, "[nano7-pmu] RTC: following the host local clock\n");
+        } else if (!snap) {
             fprintf(stderr, "[nano7-pmu] RTC: unix %" PRId64 " (counter %"
                     PRId64 " + offset 0x%08x)\n", now, s->rtc_base,
                     PMU_RTC_OFFSET);
