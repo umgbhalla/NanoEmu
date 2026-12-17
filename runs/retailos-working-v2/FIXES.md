@@ -77,6 +77,14 @@ symbolic links and Mac metadata files. Each session rebuilds the volume from
 this folder. Copy a prepared `iPod_Control` directory here to load it at
 its expected path. Music still uses its iTunes database to find tracks.
 
+In the assisted boot, a generated three-track library with scheme-3 HashAB
+and all six SQLite artifacts still showed “No Music.” The block trace
+confirmed guest reads of `iPod_Control/iTunes/iTunes Library.itlp` without
+reads of the first blocks of `Library.itdb` or `iTunesCDB`. Set
+`NANO7_BOOTDISK_TRACE=1` to record read and write LBAs in `boot.err`.
+The separate NanoSync signer is covered by synthetic cross-writer vectors
+in [`apps/nanosync-gl`](../../apps/nanosync-gl/README.md#verify-the-signer-on-the-host).
+
 Keep the inputs, `nano7-run-*` and `accept-out/` private. They contain live
 memory, derived disk content, or screen and diagnostic captures. Git ignores
 these inputs and outputs. The local branch is `retailos-stable`. `origin`

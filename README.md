@@ -63,7 +63,7 @@ The snapshot launcher also has save states, screenshots, rotation, and an option
 
 ## Verification
 
-The test runner uses QMP to drive the guest and check captures. A8 inspects every changed frame across Home exits and back swipes. On the latest verified build it passed **969 frames across 34 transition captures**. It flagged 128 of 472 frames from the original regression session.
+The test runner uses QMP to drive the guest and check captures. A8 inspects every changed frame across Home exits and back swipes. The native-clock run passed **969 frames across 34 transition captures**. The checker flagged 128 of 472 frames from the original regression session.
 
 | Workload | Original guest seconds per wall second | Fixed guest seconds per wall second |
 | --- | ---: | ---: |
