@@ -11,7 +11,8 @@
 #include "exec/memory.h"
 
 /* state_dir: where save-state slots live; screens_dir: F12 screenshots */
-void nano7_ui_init(const char *state_dir, const char *screens_dir);
+void nano7_ui_init(const char *state_dir, const char *screens_dir,
+                   bool save_states);
 /* a RAM region to include in save states (name = file name) */
 void nano7_ui_add_ram(MemoryRegion *mr, const char *name);
 /* the panel frame changed (240x432 XRGB, stays valid) */

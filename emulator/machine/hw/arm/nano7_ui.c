@@ -869,6 +869,11 @@ static void ui_bh(void *opaque)
 
 static void ui_request(UiAction a)
 {
+    if (!ui->state_dir && (a == UI_SAVE || a == UI_LOAD || a == UI_RESET)) {
+        fprintf(stderr, "[nano7-ui] save state unavailable with the "
+                "assisted block image\n");
+        return;
+    }
     ui->pending = a;
     qemu_bh_schedule(ui->bh);
 }
@@ -1175,12 +1180,13 @@ static const QemuInputHandler ui_key_handler = {
     .event = ui_key_event,
 };
 
-void nano7_ui_init(const char *state_dir, const char *screens_dir)
+void nano7_ui_init(const char *state_dir, const char *screens_dir,
+                   bool save_states)
 {
     QemuInputHandlerState *hs;
 
     ui = g_new0(Nano7UiState, 1);
-    ui->state_dir = g_strdup(state_dir ? state_dir : "state");
+    ui->state_dir = save_states ? g_strdup(state_dir ? state_dir : "state") : NULL;
     ui->screens_dir = g_strdup(screens_dir ? screens_dir : "screens");
     ui->bh = qemu_bh_new(ui_bh, NULL);
     ui->zoom = getenv("NANO7_ZOOM") ? atoi(getenv("NANO7_ZOOM")) : 1;
@@ -1197,7 +1203,9 @@ void nano7_ui_init(const char *state_dir, const char *screens_dir)
     ui->con = graphic_console_init(NULL, 0, &ui_gfx_ops, ui);
     nano7_hud_init();           /* NANO7_HUD=1 (run.sh --hud) */
     ui_render();                /* black 240x432 until the first frame */
-    ui->vmse = qemu_add_vm_change_state_handler(ui_vm_state, NULL);
+    if (save_states) {
+        ui->vmse = qemu_add_vm_change_state_handler(ui_vm_state, NULL);
+    }
     hs = qemu_input_handler_register(NULL, &ui_key_handler);
     qemu_input_handler_activate(hs);
 }

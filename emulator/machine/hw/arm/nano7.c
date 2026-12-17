@@ -64,6 +64,7 @@
 #include "nano7_spicmd.h"
 #include "nano7_aes.h"
 #include "nano7_btuart.h"
+#include "nano7_bootdisk.h"
 
 #define NANO7_DRAM_BASE  0x08000000
 #define NANO7_DRAM_SIZE  (64 * MiB)
@@ -110,6 +111,7 @@ struct Nano7MachineState {
     char *nand_store;       /* NAND page store file (default: temp file) */
     char *nand_miss;        /* never-programmed sector reads: blank|oracle */
     char *nand_disk;        /* 4 KB-LBA disk image for oracle misses */
+    char *retail_disk;      /* private writable image for the assisted loader */
     char *nand_disk_off;    /* FTL LBA of the image's first sector */
     char *nand_rsrc;        /* resource partition image [@LBA] */
     char *nand_patch;       /* replaced disk blocks (tools/disk_patch.py) */
@@ -661,7 +663,7 @@ static void nano7_init(MachineState *machine)
 
     /* front-end keys + save states: the RAM regions are saved raw, the
      * devices below register their own vmstate sections */
-    nano7_ui_init(s->state_dir, s->screens_dir);
+    nano7_ui_init(s->state_dir, s->screens_dir, !s->retail_disk);
     nano7_ui_add_ram(&s->dram, "dram");
     if (memory_region_size(&s->iram_vec)) {
         nano7_ui_add_ram(&s->iram_vec, "iram-vec");
@@ -690,6 +692,9 @@ static void nano7_init(MachineState *machine)
                      s->vic_in[NANO7_IRQ_FMSS]);
     nano7_fmc_nand_config(s->nand_store, s->nand_miss, s->nand_disk,
                           s->nand_disk_off, s->nand_rsrc, s->nand_patch);
+    if (s->retail_disk) {
+        nano7_bootdisk_attach(get_system_memory(), s->retail_disk);
+    }
     if (s->nanosync_app || s->import_dir) {
         nano7_fmc_disk_extras(s->nanosync_app ? NANOSYNC_DISK_PATH : NULL,
                               s->nanosync_app,
@@ -1131,6 +1136,7 @@ static void nano7_set_##field(Object *obj, const char *value, Error **errp) \
 NANO7_STR_PROP(nand_store)
 NANO7_STR_PROP(nand_miss)
 NANO7_STR_PROP(nand_disk)
+NANO7_STR_PROP(retail_disk)
 NANO7_STR_PROP(nand_disk_off)
 NANO7_STR_PROP(nand_rsrc)
 NANO7_STR_PROP(nand_patch)
@@ -1302,6 +1308,7 @@ static void nano7_instance_finalize(Object *obj)
     g_free(s->nand_store);
     g_free(s->nand_miss);
     g_free(s->nand_disk);
+    g_free(s->retail_disk);
     g_free(s->nand_disk_off);
     g_free(s->nand_rsrc);
     g_free(s->nand_patch);
@@ -1450,6 +1457,11 @@ static void nano7_machine_class_init(ObjectClass *oc, void *data)
                                           "scanned-out LCD frame as a PPM");
     object_class_property_add_str(oc, "state-dir", nano7_get_state_dir,
                                   nano7_set_state_dir);
+    object_class_property_add_str(oc, "retail-disk", nano7_get_retail_disk,
+                                  nano7_set_retail_disk);
+    object_class_property_set_description(oc, "retail-disk",
+                                          "Private writable 4 KiB-sector "
+                                          "block image for the assisted loader");
     object_class_property_set_description(oc, "state-dir",
                                           "directory for save-state slots "
                                           "(F2 save, F4 load, F1 reset)");
