@@ -56,6 +56,13 @@ def launch(args, work, steps):
     for key in ("NANO7_HOLD_STANDBY", "NANOAPPS_BOOTSTRAP_DIR", "NANO7_FIXTURE",
                 "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS"):
         env.pop(key, None)
+    fixed = getattr(args, "fixed", False)
+    env.pop("NANO7_REPLAY", None)
+    if fixed:
+        import readalong_replay
+        from readalong_perf import costs
+        (work / "costs.json").write_text(json.dumps(costs(args.shift, args.read_us), indent=2))
+        readalong_replay.prepare(work, steps, env)
     cmd = ["node", "boot.cjs", args.qemu.resolve(), args.kit / "NanoInspector-39A10023-SDRAM-32MiB.bin",
            args.kit / "Firmware.MSE", args.kit / "bootrom-vrom.bin"]
     log = work / "boot.log"
@@ -72,11 +79,15 @@ def launch(args, work, steps):
             else:
                 raise TimeoutError(log)
             print("Guest directory", run, flush=True)
-            result = subprocess.run(["node", TOOLS / "readalong.cjs", run],
-                                    input=json.dumps(steps), text=True, timeout=args.timeout)
-            # The driver issued QMP quit. Let Node flush logs and observe
-            # the guest exit before sending any fallback termination signal.
-            proc.wait(timeout=15)
+            if fixed:
+                proc.wait(timeout=args.timeout)
+                readalong_replay.collect(run, steps)
+            else:
+                result = subprocess.run(["node", TOOLS / "readalong.cjs", run],
+                                        input=json.dumps(steps), text=True, timeout=args.timeout)
+                # The driver issued QMP quit. Let Node flush logs and observe
+                # the guest exit before sending any fallback termination signal.
+                proc.wait(timeout=15)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -91,7 +102,8 @@ def launch(args, work, steps):
         if data != ring.read_bytes():
             raise RuntimeError("FAT readback mismatch")
         (work / "trace.txt").write_text(decode(data)[2])
-    result.check_returncode()
+    if not fixed:
+        result.check_returncode()
     if proc.returncode:
         raise RuntimeError(f"launcher exit {proc.returncode}, see {log}")
     if not ring.exists():
@@ -155,6 +167,7 @@ def main(argv=None):
     parser.add_argument("--app", type=Path)
     parser.add_argument("--package", type=Path)
     parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
+    parser.add_argument("--fixed", action="store_true", help="schedule input on virtual deadlines")
     parser.add_argument("--shift", type=int, choices=range(6), default=2)
     parser.add_argument("--read-us", type=int, default=250)
     parser.add_argument("--timeout", type=int, default=240)

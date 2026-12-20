@@ -539,6 +539,11 @@ static void ui_render_panel(void)
     dpy_gfx_update_full(ui->con);
 }
 
+const uint32_t *nano7_ui_panel(void)
+{
+    return ui ? ui->frame : NULL;
+}
+
 void nano7_ui_frame(const uint32_t *frame)
 {
     if (ui) {

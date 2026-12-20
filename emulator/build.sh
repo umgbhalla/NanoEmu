@@ -81,6 +81,7 @@ cp "$HERE/machine/hw/arm/nano7.c" "$HERE/machine/hw/arm/nano7_unimpl.c" \
    "$HERE/machine/hw/arm/nano7_skin.c" "$HERE/machine/hw/arm/nano7_skin.h" \
    "$HERE/machine/hw/arm/nano7_bootdisk.c" "$HERE/machine/hw/arm/nano7_bootdisk.h" \
    "$HERE/machine/hw/arm/nano7_diskfs.c" "$HERE/machine/hw/arm/nano7_diskfs.h" \
+   "$HERE/machine/hw/arm/nano7_replay.c" "$HERE/machine/hw/arm/nano7_replay.h" \
    "$HERE/machine/hw/arm/nano7_macmenu.m" "$HERE/machine/hw/arm/nano7_macmenu.h" "$QEMU_DIR/hw/arm/"
 
 grep -q "^config NANO7" "$QEMU_DIR/hw/arm/Kconfig" || \
@@ -160,7 +161,7 @@ if [ ! -f "$BUILD_DIR/build.ninja" ] || \
     echo "${CONF[*]}" > "$BUILD_DIR/.nano7-configure"
 fi
 
-JOBS=$(command -v nproc >/dev/null && nproc || sysctl -n hw.ncpu)
+JOBS=${JOBS:-$(command -v nproc >/dev/null && nproc || sysctl -n hw.ncpu)}
 echo "[build] building (ninja -j$JOBS qemu-system-arm)"
 # Only the emulator target: the bundled qtest suite mislinks against the
 # sysroot's static glib and is not needed here.

@@ -208,3 +208,49 @@ fresh sequential guests. Each must pass the seven-operation smoke scenario,
 FAT comparison and explicit QMP shutdown checks. It stops on the first
 failure. After successful checks it removes disposable inputs and images,
 leaving the trace, screenshots, PCM, timestamps and logs.
+
+## E8. Fixed input and operation costs
+
+Use `--fixed` with the rebuilt emulator. The default driver still uses QMP.
+Fixed mode compiles the steps before boot into schedule.txt. A QEMU
+virtual timer delivers each input, captures each requested panel frame
+and reads HBTR at the scheduled microsecond. The driver verifies every
+observed deadline and saves replay.json. It uses fixed ICOUNT with
+sleep=off. The Mac's clock only limits the host timeout. This mode uses
+Python regular expressions and Pillow for shots. Sleep and wake are
+power presses with a fixed settle interval. Begin with the display on.
+
+```sh
+nice -n 10 env JOBS=2 bash emulator/build.sh
+nice -n 10 python3 emulator/tools/readalong.py --fixed emulator/tools/readalong-smoke.json
+python3 emulator/tools/readalong_perf.py --compare DEVICE.txt GUEST.txt
+```
+
+Three boots of the same VFP app and 28.54 s input plan produced byte-identical
+trace.txt, out.wav, out.wav.csv and replay.json. One run had a deliberate
+2 s host SIGSTOP of its own QEMU process. WAV SHA-256 was
+3020d6774ca8152ec62525a9f1d3b8b489e2efe604df6400607573cd49255ebf.
+Repeatability does not prove PCM order. Use a decoded reference for that.
+
+| Operation | Basis | Shift 2, 250 us per sector |
+| --- | --- | ---: |
+| MP3 frame, Thumb soft | 1977034 instructions | 7908.136 us |
+| MP3 frame, ARM VFP | 177904.5 instructions | 711.618 us |
+| FAT data, 1 KiB amortized | 1/4 of a 4096-byte sector | 62.5 us |
+| LVGL flush inner loop | 7 instructions/pixel | 28 ns/pixel |
+
+The decoder medians are from ReadAlong docs/research/G8.md, eight sampled
+Lantern frames. The local Thumb flush_cb at 0xd5fc..0xd614 uses compare,
+branch, load, increment, OR, store and branch. Row setup, drawing and
+compositing cost extra. The CPU already executes this work. The table in
+costs.json estimates it without charging twice. Adjust --shift and
+--read-us to fit matched device traces, then test on held-out runs.
+
+Use the same build, package, actions and trace interval. The comparator
+requires matching RAPERF window counts and RASEG event IDs. It reports
+loop, tick, read and cumulative underrun differences. With S3 monitoring,
+no RAUND means zero reported underruns. Device zero must match exactly.
+Exit 0 requires worst and average loop times and underruns within 20%.
+Exit 1 indicates a miss. Exit 2 indicates insufficient or unmatched
+evidence. The launch-only device trace lacks both S3 markers. The
+20% hardware prediction target remains unverified.

@@ -46,6 +46,7 @@
 #include "nano7_lcd.h"
 #include "nano7_touch.h"
 #include "nano7_ui.h"
+#include "nano7_replay.h"
 #include "nano7_dma.h"
 #include "nano7_codec.h"
 #include "nano7_i2s.h"
@@ -712,6 +713,7 @@ static void nano7_init(MachineState *machine)
                           s->nand_disk_off, s->nand_rsrc, s->nand_patch);
     if (s->retail_disk) {
         nano7_bootdisk_attach(get_system_memory(), s->retail_disk);
+        nano7_replay_init();
     }
     if (s->nanosync_app || s->import_dir) {
         nano7_fmc_disk_extras(s->nanosync_app ? NANOSYNC_DISK_PATH : NULL,
