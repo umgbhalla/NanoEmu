@@ -47,3 +47,7 @@ emulator/state/
 emulator/rsrc/
 state/
 run1/
+
+# Local-only: agent bus state and the 3+ GB replacement-OS workspace (never publish)
+/.bus/
+/replacement-os/
