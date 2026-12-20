@@ -45,7 +45,7 @@ def grade(golden, work):
         log = (guest / "boot.err").read_text()
         if any(log.count(f"pair fetched state={state}") != pairs for state in (3, 5)):
             raise ValueError("incomplete paired input")
-    result = {n: compare(golden, guest, n, regions.get(n, regions["default"])) for n in names}
+    result = {n: compare(golden, guest, n, regions.get(n.replace("-dark.", "."), regions["default"])) for n in names}
     (work / "pixels.json").write_text(json.dumps(result, indent=2))
     failures = [(n, key) for n, checks in result.items()
                 for key, row in checks.items() if not row["passed"]]

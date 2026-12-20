@@ -398,6 +398,18 @@ A failed region produces a 4x difference image and a nonzero exit. See
 pixels.json for counts. Review new renders before copying them from the
 guest directory. The test never updates expectations automatically.
 
+### Theme regression
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_ui.py --golden emulator/tools/goldens/theme --app /path/to/F4.zip
+```
+
+The F4 baseline (1259dbfb) extends the Lantern path through Library's
+top-right Dark action, then reopens the book and its Contents. Run
+r3ac568 matched all eight panels and 24 regions after a fresh boot.
+The light Library and dark Library must show opposite theme actions.
+This profile predates F2 figures and F1 replacement fonts.
+
 ## E12. Two-hour engine soak
 
 ```sh
