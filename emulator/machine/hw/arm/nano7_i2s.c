@@ -10,7 +10,7 @@
  *   +0x08 TX ctrl  start |= 6, stop &= ~4
  *   +0x10 TX FIFO  fed by DMA engine 1 (request line 10): s16 halfwords,
  *                  L/R interleaved
- *   +0x3c status   W1C; bit15 TX underrun, bit16 RX overrun -> reads 0
+ *   +0x3c status   W1C; bit15 TX underrun, bit16 RX overrun (SFX drain latches TX)
  *   +0x40 divisor  272 (0x110) = 44.1 kHz, 250 (0xfa) = 48 kHz, ... ~12 MHz /
  *                  divisor; start writes 0x96 first, the rate routine then
  *                  writes the real divisor
@@ -36,6 +36,9 @@
 #include "qemu/osdep.h"
 #include "nano7_i2s.h"
 #include "nano7_dma.h"
+#include "nano7_clock.h"
+#include "exec/address-spaces.h"
+#include "qemu/error-report.h"
 #include "migration/vmstate.h"
 #include "audio/audio.h"
 #include "qemu/timer.h"
@@ -224,6 +227,171 @@ bool nano7_i2s_muted(void)
     return i2s_singleton && i2s_singleton->muted;
 }
 
+/* Assisted 39A10023 only. The captured mixer never requests DMA for the
+ * ReadAlong voice. Consume the live buffers at the mixer clock instead.
+ * boot.cjs reserves the voice inside the replaced disk read routine. */
+#define SFX_VOICE 0x085504e0
+#define SFX_RATE 44100
+
+static struct {
+    QEMUTimer *timer;
+    FILE *events;
+    int64_t origin;
+    uint64_t frame;
+    uint32_t desc, pcm, frames, repeat, cursor, volume;
+    bool started, accepted, padding;
+} fx;
+
+static bool sfx_ram(uint32_t p, uint32_t len)
+{
+    return !(p & 3) && p >= 0x08900000 && p < 0x0c000000 &&
+           len <= 0x0c000000 - p;
+}
+
+static void sfx_event(const char *event, uint64_t count)
+{
+    if (fx.events) {
+        fprintf(fx.events, "%" PRId64 ",%" PRIu64 ",%s,0x%08x,%" PRIu64 "\n",
+                fx.origin + (int64_t)muldiv64(fx.frame, 1000000000, SFX_RATE),
+                fx.frame, event, fx.desc, count);
+        fflush(fx.events);
+    }
+}
+
+static bool sfx_valid(uint32_t d)
+{
+    if (!sfx_ram(d, 0x68)) {
+        return false;
+    }
+    uint32_t bytes = ldl_le_phys(&address_space_memory, d + 12);
+    uint32_t rate = ldl_le_phys(&address_space_memory, d + 0x14);
+    return bytes && !(bytes & 3) && bytes <= 1024 * 1024 &&
+        sfx_ram(ldl_le_phys(&address_space_memory, d + 4), bytes) &&
+        !ldub_phys(&address_space_memory, d + 0x10) &&
+        (rate == 22050 || rate == SFX_RATE) &&
+        ldl_le_phys(&address_space_memory, d + 0x18) == 2 &&
+        ldl_le_phys(&address_space_memory, d + 0x1c) == 16 &&
+        !ldl_le_phys(&address_space_memory, d + 0x38) &&
+        !ldl_le_phys(&address_space_memory, d + 0x3c) &&
+        ldub_phys(&address_space_memory, d + 0x51) == 1;
+}
+
+static void sfx_take(uint32_t d)
+{
+    AddressSpace *as = &address_space_memory;
+    uint32_t rate = ldl_le_phys(as, d + 0x14);
+    uint32_t ms = ldl_le_phys(as, d + 0x34);
+
+    fx.desc = d;
+    fx.pcm = ldl_le_phys(as, d + 4);
+    fx.frames = ldl_le_phys(as, d + 12) / 4;
+    fx.repeat = SFX_RATE / rate;
+    fx.volume = MIN(ldl_le_phys(as, d + 0x24), 0x7fffu);
+    fx.padding = false;
+    fx.cursor = 0;
+    stl_le_phys(as, SFX_VOICE, rate);
+    stl_le_phys(as, SFX_VOICE + 0x0c, SFX_RATE);
+    stl_le_phys(as, SFX_VOICE + 0x48, (uint64_t)ms * SFX_RATE / 1000);
+    stl_le_phys(as, SFX_VOICE + 0x50, fx.frames);
+    stl_le_phys(as, SFX_VOICE + 0x78, d);
+    stl_le_phys(as, d + 0x40, fx.frames);
+    stl_le_phys(as, d + 0x48, SFX_VOICE);
+    stb_phys(as, d + 0x64, 1);
+    sfx_event("take", fx.frames * fx.repeat);
+}
+
+static void sfx_release(void)
+{
+    stl_le_phys(&address_space_memory, fx.desc + 0x48, 0);
+    stb_phys(&address_space_memory, fx.desc + 0x64, 0);
+    stl_le_phys(&address_space_memory, SFX_VOICE + 0x78, 0);
+    fx.desc = 0;
+}
+
+static void i2s_write(void *opaque, hwaddr off, uint64_t v, unsigned size);
+
+static void sfx_emit(Nano7I2sState *s, uint32_t pair)
+{
+    i2s_write(s, I2S_TX_FIFO, (int16_t)pair * (int)fx.volume / 32767, 2);
+    i2s_write(s, I2S_TX_FIFO, (int16_t)(pair >> 16) * (int)fx.volume / 32767, 2);
+    fx.frame++;
+}
+
+static void sfx_tick(void *opaque)
+{
+    Nano7I2sState *s = opaque;
+    AddressSpace *as = &address_space_memory;
+    uint64_t end = muldiv64(nano7_now_ns() - fx.origin, SFX_RATE, 1000000000);
+
+    while (fx.desc && fx.frame < end) {
+        uint32_t total = fx.frames * fx.repeat;
+        while (fx.frame < end && fx.cursor < total) {
+            sfx_emit(s, ldl_le_phys(as, fx.pcm + 4 * (fx.cursor / fx.repeat)));
+            fx.cursor++;
+        }
+        stl_le_phys(as, SFX_VOICE + 0x50, fx.frames - fx.cursor / fx.repeat);
+        if (fx.cursor < total) {
+            break;
+        }
+        /* 0x0863149c consumes the render budget. Only the unused output
+         * frames reach 0x08631554, where +48 counts down after +50. */
+        uint32_t pad = ldl_le_phys(as, SFX_VOICE + 0x48);
+        if (pad) {
+            if (!fx.padding) {
+                sfx_event("padding", pad);
+                fx.padding = true;
+            }
+            while (pad && fx.frame < end) {
+                sfx_emit(s, 0);
+                pad--;
+            }
+            stl_le_phys(as, SFX_VOICE + 0x48, pad);
+            if (pad) {
+                break;
+            }
+        }
+        uint32_t next = ldl_le_phys(as, fx.desc + 0x54);
+        sfx_event("complete", 0);
+        sfx_release();
+        if (sfx_valid(next)) {
+            sfx_take(next);
+        } else {
+            sfx_event(next ? "invalid" : "empty", next);
+            s->regs[0x3c / 4] |= 1u << 15;
+        }
+    }
+    if (fx.desc) {
+        nano7_timer_mod(fx.timer, nano7_now_ns() + 1000000);
+    }
+}
+
+static void sfx_play(Nano7I2sState *s, uint32_t d)
+{
+    fx.accepted = sfx_valid(d);
+    if (!fx.accepted) {
+        return;
+    }
+    int64_t now = nano7_now_ns();
+    if (!fx.started) {
+        fx.started = true;
+        fx.origin = now;
+    }
+    sfx_tick(s);
+    if (fx.desc) {
+        sfx_event("replace", 0);
+        sfx_release();
+    }
+    uint64_t end = muldiv64(now - fx.origin, SFX_RATE, 1000000000);
+    if (end > fx.frame) {
+        sfx_event("gap", end - fx.frame);
+        while (fx.frame < end) {
+            sfx_emit(s, 0);
+        }
+    }
+    sfx_take(d);
+    nano7_timer_mod(fx.timer, nano7_now_ns() + 1000000);
+}
+
 static void i2s_summary(void)
 {
     Nano7I2sState *s = i2s_singleton;
@@ -232,6 +400,10 @@ static void i2s_summary(void)
         return;
     }
     i2s_flush(s);
+    if (fx.events) {
+        sfx_event("exit", s->dropped);
+        fclose(fx.events);
+    }
     if (s->fd >= 0 && s->wav) {
         i2s_wav_header(s);
     }
@@ -272,7 +444,9 @@ static uint64_t i2s_read(void *opaque, hwaddr off, unsigned size)
     case 0x00:
         return s->regs[0] | 2;          /* idle / reset done */
     case 0x3c:
-        return 0;                       /* no underrun / overrun */
+        return s->regs[0x3c / 4];
+    case 0xff0:
+        return fx.timer ? fx.accepted : s->regs[0xff0 / 4];
     case I2S_TX_FIFO:
         return 0;
     default:
@@ -314,7 +488,12 @@ static void i2s_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
         return;
     }
     if (off == 0x3c) {
-        return;                         /* W1C of always-clear bits */
+        s->regs[off / 4] &= ~v;
+        return;
+    }
+    if (off == 0xff0 && fx.timer) {
+        sfx_play(s, v);
+        return;
     }
     s->regs[off / 4] = v;
     if (off == 0x40) {
@@ -388,6 +567,19 @@ void nano7_i2s_attach(MemoryRegion *parent, hwaddr base,
         i2s_open_voice(s);
         fprintf(stderr, "[nano7-i2s] host audio via audiodev '%s'%s\n",
                 audiodev, s->voice ? "" : ": cannot open a voice");
+    }
+    if (g_strcmp0(getenv("NANO7_SFX"), "1") == 0) {
+        fx.timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sfx_tick, s);
+        nano7_clock_track(fx.timer, true);
+        if (s->wav) {
+            g_autofree char *path = g_strconcat(audio_out, ".csv", NULL);
+            fx.events = fopen(path, "w");
+            if (!fx.events) {
+                error_report("cannot create SFX timestamps: %s", path);
+                exit(1);
+            }
+            fprintf(fx.events, "guest_ns,frame,event,descriptor,frames\n");
+        }
     }
     i2s_singleton = s;
     atexit(i2s_summary);

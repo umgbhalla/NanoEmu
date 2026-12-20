@@ -60,6 +60,22 @@ if(!legacyDisk){
     for(const [i,insn] of code.entries())patched.writeUInt16LE(insn,entry-0x8000000+2*i);
     patched.writeUInt32LE(0x38a00f00,entry-0x8000000+16);
   }
+  if(process.env.NANO7_SFX==='1'){
+    // 39A10023 only. Borrow the unreachable body of the replaced disk read
+    // for a Thumb shim and synthetic voice (0x085504e0..0x0855055f).
+    const play=0x41828c, stub=0x5504b0;
+    if(patched.subarray(play,play+8).toString('hex')!=='2de9ff5f06460068')
+      throw Error('Unexpected SFXPlayer::play prologue');
+    // push {r0,r2}; submit r1 to the I2S mailbox; restore arguments;
+    // if accepted, return. Otherwise replay the prologue and jump back.
+    [0xb405,0x4806,0x6001,0x6802,0x2a00,0xbc05,0xd000,0x4770,
+     0xe92d,0x5fff,0x4606,0x6800,0xf8df,0xf004].forEach((v,i)=>patched.writeUInt16LE(v,stub+2*i));
+    patched.writeUInt32LE(0x3ca00ff0,stub+28);
+    patched.writeUInt32LE(0x08418295,stub+32);
+    patched.writeUInt32LE(0xf000f8df,play); // ldr.w pc,[pc]
+    patched.writeUInt32LE(0x08000001+stub,play+4);
+    patched.fill(0,0x5504e0,0x550560);
+  }
   for(const entry of [0x8550444,0x8550664]){
     patched.writeUInt16LE(0x2000,entry-0x8000000);
     patched.writeUInt16LE(0x4770,entry-0x8000000+2);
