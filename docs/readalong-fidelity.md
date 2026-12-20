@@ -668,3 +668,23 @@ fonts in both themes. The profile also checks two paired touch sequences.
 Run r659e0d with ARM ZIP 78c5e135 matched eight reviewed screenshots and
 24 regions. The Reader pinch screenshots document sentence selection
 before the F2 viewer. They do not certify figure zoom.
+
+### E17. F2 figure regression
+
+Use the Lantern figures package built by ReadAlong d7a7e2e and the
+corresponding ReadAlong.zip (SHA-256 prefix 710b1c8b). Run via the bus.
+
+```sh
+ra=../ipod-readalong-claude
+nice -n 10 python3 emulator/tools/readalong_ui.py \
+  --golden emulator/tools/goldens/figures --app "$ra/dist/ReadAlong.zip" \
+  --package "$ra/fixture/dist/the-lantern-keeper-figures"
+```
+
+The seven reviewed screens cover the marker, fit, spread, pan, inward
+pinch, Fit and Back. The higher-resolution asset remains loaded after
+zooming out. RAFIGT must show 256 to 460 to 256 in Q8 units, and RAPOS
+must advance beyond 16 s after Back. The fixed replay rb580d6 delivered
+both pairs and 883499 WAV frames in 20.034 s with no SFX issues.
+Independent boot rddbd60 matched all 21 regions and emitted the same
+883499 frames without a reported SFX issue.
