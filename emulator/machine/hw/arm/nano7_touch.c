@@ -59,7 +59,6 @@
 #define TP_QUEUE        32
 #define TP_XFER_NS      20000
 #define TP_POLL_NS      2000000         /* ready-line re-assert check */
-#define TP_PAYLOAD      0x22            /* one contact record */
 #define TP_REC_OFF      0x12
 #define TP_REC_STRIDE   0x10
 #define TP_W            240
@@ -72,6 +71,7 @@
 
 typedef struct TouchReport {
     uint8_t state;
+    uint8_t id; /* occupies former alignment byte; zero means mouse */
     int16_t x, y;                       /* raw controller coordinates */
 } TouchReport;
 
@@ -96,6 +96,10 @@ typedef struct Nano7TouchState {
     bool down;
     bool moved;
     bool button_pending, button_down;
+    /* QMP mtt supplies a complete pair in one input-send-event. */
+    TouchReport pair[2];
+    int mx[2], my[2];
+    unsigned pending;
     uint64_t reports, fetches;
 } Nano7TouchState;
 
@@ -131,6 +135,7 @@ static void tp_poll(void *opaque)
 static void tp_fill(TouchReport *r, uint8_t state, int px, int py)
 {
     r->state = state;
+    r->id = 0;
     /* invert x = (rawX + 75) * 239 / 2845,
      *        y = 431 - (rawY + 75) * 431 / 5250 */
     r->x = (px * 2845 + 238) / 239 - 75;
@@ -146,7 +151,7 @@ static void tp_queue(Nano7TouchState *s, uint8_t state, int px, int py)
     if (state == 4 && s->q_n) {         /* coalesce queued moves */
         TouchReport *last = &s->q[(s->q_head + s->q_n - 1) % TP_QUEUE];
 
-        if (last->state == 4) {
+        if (last->state == 4 && !last->id) {
             r = last;
             goto fill;
         }
@@ -181,6 +186,10 @@ static void tp_reply(Nano7TouchState *s)
     uint8_t *r = s->rx;
     uint16_t cmd = n >= 2 ? s->tx[0] << 8 | s->tx[1] : 0;
 
+    unsigned contacts = s->q_n >= 2 && s->q[s->q_head].id == 1 &&
+        s->q[(s->q_head + 1) % TP_QUEUE].id == 2 ? 2 : 1;
+    unsigned payload = TP_REC_OFF + TP_REC_STRIDE * contacts;
+
     memset(r, 0, n);
     s->served = false;
     if (cmd != 0xea01) {                /* loader protocol (see the top) */
@@ -208,35 +217,40 @@ static void tp_reply(Nano7TouchState *s)
         }
     } else if (n >= 3 && s->tx[2] == 0 && n >= 16) {    /* length query */
         r[0] = 0xea;
-        tp_put16(r + 1, s->q_n ? TP_PAYLOAD + 2 : 0);
+        tp_put16(r + 1, s->q_n ? payload + 2 : 0);
         for (i = 0; i < 14; i++) {
             sum += r[i];
         }
         tp_put16(r + 14, sum);
     } else if (n >= 3 && s->tx[2] == 1 && s->q_n &&
-               n == TP_PAYLOAD + 2 + 5) {               /* fetch */
+               n == payload + 2 + 5) {               /* fetch */
         TouchReport *rep = &s->q[s->q_head];
         uint8_t *p = r + 5;
 
         r[0] = 0xea;
         r[1] = 0x01;
-        tp_put16(r + 2, TP_PAYLOAD + 2);
+        tp_put16(r + 2, payload + 2);
         r[4] = -(r[0] + r[1] + r[2] + r[3]);
         p[0] = 0x44;
         p[2] = TP_REC_OFF;
-        p[0x10] = 1;
+        p[0x10] = contacts;
         p[0x11] = TP_REC_STRIDE;
-        p[TP_REC_OFF + 0] = 1;                          /* contact id */
-        p[TP_REC_OFF + 1] = rep->state;
-        p[TP_REC_OFF + 2] = 1;                          /* type: finger */
-        tp_put16(p + TP_REC_OFF + 4, (uint16_t)rep->x);
-        tp_put16(p + TP_REC_OFF + 6, (uint16_t)rep->y);
-        for (i = 0; i < TP_PAYLOAD; i++) {
+        for (i = 0; i < contacts; i++) {
+            uint8_t *record = p + TP_REC_OFF + i * TP_REC_STRIDE;
+
+            rep = &s->q[(s->q_head + i) % TP_QUEUE];
+            record[0] = rep->id ? rep->id : 1;
+            record[1] = rep->state;
+            record[2] = 1;
+            tp_put16(record + 4, rep->x);
+            tp_put16(record + 6, rep->y);
+        }
+        for (i = 0; i < payload; i++) {
             sum += p[i];
         }
-        tp_put16(r + 5 + TP_PAYLOAD, sum);
-        s->q_head = (s->q_head + 1) % TP_QUEUE;
-        s->q_n--;
+        tp_put16(r + 5 + payload, sum);
+        s->q_head = (s->q_head + contacts) % TP_QUEUE;
+        s->q_n -= contacts;
         s->served = true;
         s->fetches++;
     }
@@ -362,6 +376,26 @@ static void tp_input_event(DeviceState *dev, QemuConsole *src,
     Nano7TouchState *s = (Nano7TouchState *)dev;
 
     switch (evt->type) {
+    case INPUT_EVENT_KIND_MTT: {
+        InputMultiTouchEvent *m = evt->u.mtt.data;
+        if (m->slot < 0 || m->slot > 1) {
+            break;
+        }
+        int slot = m->slot;
+        if (m->type == INPUT_MULTI_TOUCH_TYPE_DATA) {
+            int pos = CLAMP(m->value, 0, INPUT_EVENT_ABS_MAX);
+            if (m->axis == INPUT_AXIS_X) {
+                s->mx[slot] = (pos * (TP_W - 1) + 16383) / 32767;
+            } else if (m->axis == INPUT_AXIS_Y) {
+                s->my[slot] = (pos * (TP_H - 1) + 16383) / 32767;
+            }
+        } else {
+            s->pair[slot].state = m->type == INPUT_MULTI_TOUCH_TYPE_BEGIN ? 3 :
+                m->type == INPUT_MULTI_TOUCH_TYPE_UPDATE ? 4 : 5;
+            s->pending |= 1u << slot;
+        }
+        break;
+    }
     case INPUT_EVENT_KIND_ABS: {
         InputMoveEvent *m = evt->u.abs.data;
         int64_t v = m->value - INPUT_EVENT_ABS_MIN;
@@ -400,6 +434,15 @@ static void tp_input_sync(DeviceState *dev)
 {
     Nano7TouchState *s = (Nano7TouchState *)dev;
 
+    if (s->pending == 3 && s->q_n <= TP_QUEUE - 2) {
+        for (int i = 0; i < 2; i++) {
+            TouchReport *r = &s->q[(s->q_head + s->q_n++) % TP_QUEUE];
+            tp_fill(r, s->pair[i].state, s->mx[i], s->my[i]);
+            r->id = i + 1;
+        }
+        tp_poll(s);
+    }
+    s->pending = 0;
     if (s->button_pending) {
         s->button_pending = false;
         tp_pointer_button(s, s->button_down);
@@ -415,7 +458,7 @@ static void tp_input_sync(DeviceState *dev)
 
 static const QemuInputHandler tp_input_handler = {
     .name  = "nano7 touchscreen",
-    .mask  = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_ABS,
+    .mask  = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_ABS | INPUT_EVENT_MASK_MTT,
     .event = tp_input_event,
     .sync  = tp_input_sync,
 };

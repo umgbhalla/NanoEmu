@@ -10,7 +10,7 @@ const W = 240;
 const H = 432;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function connect(run, onEvent = () => {}) {
+async function connect(run, onEvent = () => {}, { guestTime = false } = {}) {
   const socket = net.createConnection(path.join(path.resolve(run), 'qmp.sock'));
   const pending = new Map();
   let buffer = '';
@@ -83,18 +83,18 @@ async function connect(run, onEvent = () => {}) {
 
   async function tap(x, y, hold = 200) {
     await input(pos(x, y));
-    await sleep(30);
+    await delay(30);
     await input([...pos(x, y), btn(true)]);
-    await sleep(hold);
+    await delay(hold);
     await input([...pos(x, y), btn(false)]);
   }
   async function swipe(x1, y1, x2, y2, ms = 400) {
     const steps = Math.max(4, Math.round(ms / 25));
     await input(pos(x1, y1));
-    await sleep(30);
+    await delay(30);
     await input([...pos(x1, y1), btn(true)]);
     for (let i = 1; i <= steps; i++) {
-      await sleep(ms / steps);
+      await delay(ms / steps);
       await input(pos(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps));
     }
     await input([...pos(x2, y2), btn(false)]);
@@ -113,7 +113,63 @@ async function connect(run, onEvent = () => {}) {
     if (words?.length !== 2) throw Error(`Cannot read guest timer: ${data.trim()}`);
     return Number(words[0]) * 2 ** 32 + Number(words[1]);
   }
-  return { qmp, tap, swipe, key, shot, hmp, xp, guestUsec, close: () => socket.destroy() };
+  // One QMP report contains both contacts. The guest maps hardware IDs
+  // 1 and 2 to NanoApps slots 0 and 1 through the normal SPI/IRQ path.
+  async function pair(type, points) {
+    if (!['begin', 'update', 'end', 'cancel'].includes(type) || points.length !== 2)
+      throw Error('expected contact phase and two points');
+    const events = [];
+    points.forEach(([x, y], slot) => {
+      if (!(x >= 0 && x < W && y >= 0 && y < H)) throw Error('contact outside screen');
+      const add = (type, axis = 'x', value = 0) => events.push({
+        type: 'mtt', data: { type, slot, 'tracking-id': slot + 1, axis, value },
+      });
+      add(type);
+      add('data', 'x', Math.round(x * 32767 / (W - 1)));
+      add('data', 'y', Math.round(y * 32767 / (H - 1)));
+    });
+    await input(events);
+  }
+  async function pinch(from, to, ms = 400, observe = () => {}) {
+    const n = Math.max(2, Math.round(ms / 25));
+    await pair('begin', from);
+    try {
+      await observe('begin');
+      for (let i = 1; i <= n; i++) {
+        await delay(ms / n);
+        await pair('update', from.map((p, j) =>
+          p.map((v, k) => v + (to[j][k] - v) * i / n)));
+      }
+      await observe('update');
+      await delay(30);
+    } finally {
+      await pair('end', to);
+    }
+    await observe('end');
+  }
+  const buttons = new Map([
+    ['home', 'h'], ['play-pause', 'spc'], ['volume-up', 'up'],
+    ['volume-down', 'down'], ['power', 'p'],
+  ]);
+  async function button(name, hold = 200) {
+    if (!buttons.has(name)) throw Error('unknown Nano button ' + name);
+    await key(buttons.get(name), hold);
+    await delay(hold + 50);
+  }
+  async function guestWait(ms) {
+    const target = await guestUsec() + ms * 1000;
+    let last = 0, changed = Date.now();
+    for (;;) {
+      const now = await guestUsec();
+      if (now >= target) return;
+      if (now > last) changed = Date.now();
+      if (Date.now() - changed > 5000) throw Error('guest timer stopped');
+      last = now;
+      await sleep(Math.min(25, Math.max(1, (target - now) / 2000)));
+    }
+  }
+  const delay = guestTime ? guestWait : sleep;
+  return { qmp, tap, swipe, key, button, pair, pinch, guestWait, shot, hmp, xp, guestUsec, close: () => socket.destroy() };
 }
 
 async function main(argv) {
@@ -136,6 +192,12 @@ async function main(argv) {
         case 'tap': await nano.tap(num(), num()); break;
         case 'taph': await nano.tap(num(), num(), num()); break;
         case 'swipe': await nano.swipe(num(), num(), num(), num()); break;
+        case 'pinch': {
+          const points = () => [[num(), num()], [num(), num()]];
+          await nano.pinch(points(), points(), num());
+          break;
+        }
+        case 'button': await nano.button(argv.shift()); break;
         case 'home': await nano.key('h'); break;
         case 'key': await nano.key(argv.shift()); break;
         case 'shot': await nano.shot(argv.shift()); break;

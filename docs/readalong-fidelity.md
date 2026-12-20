@@ -40,3 +40,34 @@ The initial segmented Lantern run correctly failed with 153 completions,
 five 7056-frame zero spans, 2182608 frames (49492.245 ms) and no dropped
 bytes. The unmodified guest reported 48692 ms at EOF. Without the model
 it stayed at 0 and the WAV had only a header.
+
+## E3 and E4. Input on a running guest
+
+```sh
+N=runs/retailos-working-v2/nano.cjs
+node "$N" --run "$RUN" pinch 80 200 159 200 40 200 199 200 300
+node "$N" --run "$RUN" button volume-up button volume-down button play-pause \
+  button power wait 2000 shot off.png button power wait 1500 shot on.png button home
+```
+
+Pinch takes start x1 y1 x2 y2, end x1 y1 x2 y2, and ms. Send both slots in
+one QMP input-send-event with mtt begin/update/end and x/y data per slot.
+The SPI report carries both records. The resident writes the snapshot at
+shared+40. Look up HBSH version 2 and check TSNP at +40 on each boot.
+In a live run QMP xp showed magic 0x504e5354 and sequences 114, 115, 116.
+IDs 0 and 1 moved from x=80/159 to 40/199 at y=200. Both statuses went
+0, 2, 1. This proves the mailbox path through the guest driver.
+The paired API expects both slots in each report.
+
+| Button | QMP qcode |
+| --- | --- |
+| play-pause | spc |
+| home | h |
+| volume-up | up |
+| volume-down | down |
+| power (sleep or wake) | p |
+
+The existing PMU path logged one press/release per key. Power produced
+display off then on in boot.err. The off PNG had all RGB values zero and
+the on PNG showed the reader. Keep NANO7_HOLD_STANDBY unset to let the
+guest continue while dark. Key delivery does not prove app ownership.
