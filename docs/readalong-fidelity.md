@@ -583,7 +583,8 @@ nice -n 10 emulator/tools/readalong-device-session --install /Volumes/IPOD
 2. After automatic eject, keep the USB cable attached. At Home press
    Return for the initial boot and ring count. Open ReadAlong and play
    Lantern from zero without interruption. Press Return at EOF, about
-   49 s later, before leaving the reader.
+   49 s later, before leaving the reader. For the E21 key probe, capture
+   EOF first and then follow the three ruler prompts before step 3.
 3. Follow the printed session-2 checklist. Check all three edge swipes,
    continued Library narration and the side key's single, double and
    triple clicks. Stock Music and Now Playing must stay away during each
@@ -702,3 +703,34 @@ Independent boot rddbd60 matched all 21 regions and emitted the same
 See [nano-ci](nano-ci.md) for the one-command ZIP runner. Calculator
 r7c4474 matched its reviewed panel. ReadAlong r18d261 used the session 1
 cost table and passed trace and SFX checks.
+
+## E21. Session 2 key positions
+
+Build the diagnostic ZIP from the intended ReadAlong revision and a
+prepared NanoApps SDK with LVGL. The builder works on private copies
+under runs/ and stops if the expected source locations have changed.
+
+```sh
+ra=../ipod-readalong-claude
+sdk=../ipod-nano7-repos/nfzerox__NanoApps
+trochia --root /Users/zeus/hub/ipod-readalong run --cwd "$PWD" --label E21-keys -- \
+  nice -n 10 env MAKEFLAGS=-j2 python3 emulator/tools/readalong_probe.py keys "$ra" "$sdk"
+python3 emulator/tools/test_readalong_e21.py
+```
+
+Only the human operator runs the E16 install command. Add
+`--app "$keys" --key-positions` using the printed ZIP path. Leave USB
+attached. At the first Lantern EOF, press Return on the Mac **before
+touching the ruler**. When prompted, tap the blue strip beside the
+centre of Volume +, Play/Pause and Volume - in order. Press Return once
+the reader reappears. Continue the interactive checklist.
+
+The script checks the boot and new record count before extracting the
+three RAKEYY values from key-taps.txt. It saves key-positions.json and
+includes key_y_px in verdict.json. Missing, repeated, unordered or stale
+taps fail the check. No estimate is substituted for a measured position.
+
+NanoEmu run rd684fe used scenarios/readalong-keys.json and app 92a1e7b9.
+The ruler returned to the reader after three synthetic taps. Injected
+y values 47, 121 and 195 reached the report as 46, 120 and 194. Only a
+human run establishes the physical key centres.

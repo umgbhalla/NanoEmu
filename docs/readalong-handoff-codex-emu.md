@@ -96,6 +96,19 @@ python3 emulator/tools/test_readalong_replay.py
 python3 emulator/tools/readalong_perf.py --compare runs/ra-session-y4u6x7h1/lantern.txt runs/ra-gate-3vebdsoz-audio/trace.txt
 ```
 
+## E21 closeout
+
+E21 covers only the [session 2 key-position taps](readalong-fidelity.md#e21-session-2-key-positions).
+Build the keys ZIP from the intended session revision. Only the human
+operator runs E16 with that ZIP and --key-positions. Capture Lantern EOF
+before tapping the blue strip beside Volume +, Play/Pause and Volume -
+in order. Press Return when the reader reappears. The separate live read
+writes key-positions.json and key_y_px in verdict.json.
+
+Run rd684fe in runs/ra-nano_ci-u5sz7_3j verified the ruler and parser
+with synthetic touches. Physical key positions remain unknown. Emulator
+work stops here. Claude owns the remaining session checks.
+
 ## Next steps and open questions
 
 1. Keep the session 1 pair as training evidence. On a new capture, use
@@ -106,9 +119,5 @@ python3 emulator/tools/readalong_perf.py --compare runs/ra-session-y4u6x7h1/lant
 2. Session 2 still requires a human. Verify the actual remount, Library
    with narration, Contents, Settings, clicks and no stock Now Playing.
    Never use the operator install path from an agent.
-3. Run the F2 figure checks against a matching fixture and build. Review
-   changed pixels before updating any references. Never publish the
-   private book or real-device session backups.
-4. Use the rooted bus for slot ownership, test evidence and verified
-   SHAs. Keep the listener armed. Use --me codex-2 if a shared process
-   causes an identity collision with codex-platform.
+3. Keep private books and session backups out of Git. Leave the rooted
+   bus listener armed while idle.
