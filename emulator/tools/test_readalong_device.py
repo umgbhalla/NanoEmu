@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+from readalong_device import SESSION_CHECKS, operator_results, wait_remount
 from readalong_device import APPDIR, DATA, ROOT, identity, install, collect, MEMBERS, LANTERN, RESIDENT, sha, eject
 
 
@@ -90,6 +91,33 @@ class DeviceKit(unittest.TestCase):
         self.assertEqual(commands[-3:], [["sync"], ["diskutil", "unmountDisk", "force", "disk42"],
                                         ["diskutil", "eject", "disk42"]])
         self.assertIn("forced unmount succeeded", (self.out / "eject.log").read_text())
+
+    def test_early_return_then_remount(self):
+        with patch.object(Path, "is_mount", side_effect=[False, False, True, True]), \
+             patch("readalong_device.identity", side_effect=[FileNotFoundError(), self.ident]), \
+             patch("readalong_device.time.sleep") as sleep:
+            wait_remount(self.vol, self.ident)
+            self.assertEqual(sleep.call_count, 3)
+
+    def test_wrong_remount_and_timeout(self):
+        with patch.object(Path, "is_mount", return_value=True), \
+             patch("readalong_device.identity", return_value=("other", self.ident[1])):
+            with self.assertRaisesRegex(ValueError, "different volume"):
+                wait_remount(self.vol, self.ident)
+        with patch.object(Path, "is_mount", return_value=False):
+            with self.assertRaises(TimeoutError):
+                wait_remount(self.vol, self.ident, timeout=0)
+
+    def test_separate_gesture_results(self):
+        replies = dict.fromkeys(SESSION_CHECKS, "y")
+        replies.update(double="n", routing="n", figure="skip")
+        with patch("builtins.input", side_effect=replies.values()):
+            checks = operator_results(self.out)
+        self.assertEqual(json.loads((self.out / "operator.json").read_text()), replies)
+        self.assertFalse(checks["operator_double"])
+        self.assertFalse(checks["operator_routing"])
+        self.assertTrue(checks["operator_triple"])
+        self.assertNotIn("operator_figure", checks)
 
     def test_bad_zip(self):
         with zipfile.ZipFile(self.zip, "a") as z:

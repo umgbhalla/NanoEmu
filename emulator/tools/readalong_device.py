@@ -23,12 +23,56 @@ APPDIR = Path("Apps/ReadAlong.nanoapp")
 DATA = Path("Data/ReadAlong")
 LANTERN = "the-lantern-keeper"
 MEMBERS = {"manifest.napp", "app.hbapp", "icon.bin"}
-CHECKLIST = """Use the real book for at least 60 seconds. Start Thinking in Systems
-at zero and listen across the chapter change at 25.86 s. Note any gap.
-Turn pages in both directions. Open Contents, choose a chapter, tap a
-sentence and check that narration follows. Open a figure and pinch out/in
-if available. Turn the screen off for 10 seconds, wake and check progress.
-Return to Library to save state. Keep the cable attached."""
+SESSION_CHECKS = {
+    "crossing": "Play Thinking in Systems from zero for 60 s. Listen across 25.86 s for gaps.",
+    "pages": "Turn pages both ways. Tap a narrated sentence and check the seek.",
+    "contents": "Swipe up from the bottom edge. Check Contents and choose a chapter.",
+    "settings": "Swipe down from the top edge. Check Settings and return.",
+    "figure": "Open a figure and pinch out and in if the fixture supports it.",
+    "library": "Swipe right from the left edge. Library opens and narration continues.",
+    "library_key": "In Library, pause and resume with the side key. Return via Now reading.",
+    "single": "One Play/Pause click pauses. Another resumes. Check the feedback tile.",
+    "double": "Two quick clicks advance one narrated sentence. Check the tile.",
+    "triple": "Three quick clicks go back one sentence or restart it if over 2 s in. Check the tile.",
+    "wake": "Sleep for 10 s and wake. Check progress and that ReadAlong stays visible.",
+    "routing": "No stock Music or Now Playing on any Play/Pause gesture or at wake.",
+    "stock": "Check stock hold, volume overlay and Home. After closing, the side key is stock again.",
+}
+CHECKLIST = "Session 2. Leave USB attached. Record each result separately.\n" + "\n".join(
+    f"{i}. {text}" for i, text in enumerate(SESSION_CHECKS.values(), 1))
+
+
+def operator_results(out):
+    results = {}
+    for key, prompt in SESSION_CHECKS.items():
+        choices = ("y", "n", "skip") if key == "figure" else ("y", "n")
+        while True:
+            reply = input(f"{prompt} Passed? [{' / '.join(choices)}] ").strip().lower()
+            if reply in choices:
+                break
+        results[key] = reply
+        (out / "operator.json").write_text(json.dumps(results, indent=2))
+    return {"operator_" + k: v == "y" for k, v in results.items() if v != "skip"}
+
+
+def wait_remount(root, ident, timeout=120):
+    """Wait for mount discovery. Reject a different mounted identity immediately."""
+    deadline = time.monotonic() + timeout
+    print(f"Waiting up to {timeout} s for {root} to remount.", flush=True)
+    while True:
+        if root.is_mount():
+            try:
+                current = identity(root, False)
+            except (FileNotFoundError, subprocess.CalledProcessError):
+                # Disk Arbitration can publish the mount before its files are visible.
+                pass
+            else:
+                require(current == ident, "different volume or resident after remount")
+                return
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(f"timed out waiting for {root} after {timeout} s")
+        time.sleep(min(1, left))
 
 
 def require(test, message):
@@ -288,14 +332,17 @@ def session(args, out):
                   "preserved": (root / DATA / "state/other.pos").read_bytes() == b"unrelated"
                   and (root / "Apps/Other.nanoapp").is_dir()}
     else:
-        checks = {"operator": input("Did every applicable check pass? Type yes to confirm. ") == "yes"}
+        input("After the checklist, leave USB attached and press Return to capture the live trace. ")
+        checks = {}
         seq2, end2, _ = live(out, "interactive")
         checks["fresh_interactive"] = seq2 == boot and end2 > end
         rows = (out / "interactive.txt").read_text().splitlines()
         active = "\n".join(rows[-max(1, end2-end):])
         checks["interactive_audio"] = bool(re.search(r"^RATICK ", active, re.M)) and not re.search(
             r"^(RAUND|RADEC|RAERR|RACHERR|RAHWERR) ", active, re.M)
-        input("Now unplug and reconnect USB. Press Return after the same volume mounts. ")
+        checks.update(operator_results(out))
+        input("Now unplug and reconnect USB. Press Return to wait for remount. ")
+        wait_remount(root, ident)
     checks["state"] = collect(root, out, ident, fake)
     trace = out / "lantern.txt"
     with (out / "trace.json").open("w") as f:

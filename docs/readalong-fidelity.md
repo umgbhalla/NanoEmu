@@ -529,10 +529,14 @@ nice -n 10 emulator/tools/readalong-device-session --install /Volumes/IPOD
    Return for the initial boot and ring count. Open ReadAlong and play
    Lantern from zero without interruption. Press Return at EOF, about
    49 s later, before leaving the reader.
-3. Follow the printed 60 s real-book checklist, then return to Library.
-   Confirm the observations in the terminal. The script reads the live
-   ring again before inviting you to disconnect and reconnect USB.
-4. Wait for the same volume to mount and press Return. The script checks
+3. Follow the printed session-2 checklist. Check all three edge swipes,
+   continued Library narration and the side key's single, double and
+   triple clicks. Stock Music and Now Playing must stay away during each
+   gesture and wake. Press Return to capture the live ring before answering
+   each prompt. operator.json preserves individual results. Only an absent
+   figure fixture can be skipped.
+4. Disconnect and reconnect USB when prompted. Return starts a 120 s poll
+   for the original mount. A different UUID or resident fails. The script checks
    identity and app contents again, collects state and archives any
    Library/lasttrace.bin as previous-boot.bin. Reconnection can exit
    the app. Only the separately saved live Lantern trace is suitable
