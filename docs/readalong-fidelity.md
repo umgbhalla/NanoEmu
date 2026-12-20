@@ -190,3 +190,21 @@ RARESUM at 0x3974. Home produced RAJOIN. A deliberate pause replaced the
 voice, so grade uninterrupted audio separately. This test used the
 emulator's stock resident. It cannot certify a physical key claim,
 hardware timing or panel behavior.
+
+## E7. Five cold boots
+
+The E2-final guest logged `shutdown cause: host-qmp-quit` and `QEMU exit: 0`.
+The client sent SIGTERM to the Node launcher as it was closing, then treated
+a nonzero launcher status as a guest failure. The runner now waits for exit
+after QMP quit. It only sends SIGTERM for a process still alive on cleanup.
+Missing traces and failed launcher exits have separate errors.
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_smoke.py /path/to/ReadAlong.zip
+```
+
+The smoke script pins the app once, prints its SHA-256 and starts five
+fresh sequential guests. Each must pass the seven-operation smoke scenario,
+FAT comparison and explicit QMP shutdown checks. It stops on the first
+failure. After successful checks it removes disposable inputs and images,
+leaving the trace, screenshots, PCM, timestamps and logs.

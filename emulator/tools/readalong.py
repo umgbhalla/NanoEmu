@@ -92,8 +92,23 @@ def launch(args, work, steps):
             raise RuntimeError("FAT readback mismatch")
         (work / "trace.txt").write_text(decode(data)[2])
     result.check_returncode()
-    if proc.returncode or not ring.exists():
-        raise RuntimeError(f"guest failed, see {log}")
+    if proc.returncode:
+        raise RuntimeError(f"launcher exit {proc.returncode}, see {log}")
+    if not ring.exists():
+        raise RuntimeError(f"no final trace, see {log}")
+
+
+def discard_staging(work):
+    """Drop only this invocation's disposable inputs after QEMU has exited."""
+    if work.parent != ROOT / "runs" or not work.name.startswith("ra-") or work.is_symlink():
+        raise ValueError("expected a private ReadAlong work directory")
+    for name in ("book", "Files", "nanoapps-bootstrap"):
+        if (work / name).is_dir():
+            shutil.rmtree(work / name)
+    for guest in work.glob("nano7-run-*"):
+        if not guest.is_symlink():
+            for name in ("prefix.bin", "iram-region.bin", "bootrom-vrom.bin", "retail-disk.raw"):
+                (guest / name).unlink(missing_ok=True)
 
 
 def validate(steps):
@@ -132,7 +147,7 @@ def validate(steps):
             raise ValueError(f"invalid step {step!r}")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", type=Path)
     parser.add_argument("--kit", type=Path, default=KIT)
@@ -143,7 +158,7 @@ def main():
     parser.add_argument("--shift", type=int, choices=range(6), default=2)
     parser.add_argument("--read-us", type=int, default=250)
     parser.add_argument("--timeout", type=int, default=240)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.kit = args.kit.resolve()
     if not 0 <= args.read_us <= 100000 or args.timeout <= 0:
         parser.error("invalid read cost or timeout")
@@ -153,7 +168,8 @@ def main():
     print("Run", work, flush=True)
     stage(args, work)
     launch(args, work, steps)
-    print("PASS", work)
+    print("PASS", work, flush=True)
+    return work
 
 
 if __name__ == "__main__":
