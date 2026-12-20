@@ -143,22 +143,40 @@ else if(n===base+95||n===base+95+942){b.writeUInt32LE(0xffffff8);
 b.writeUInt32LE(0xfffffff,4);
 b.writeUInt32LE(0xfffffff,8)}return b}
 if(!legacyDisk){
-  const image='retail-disk.raw', fd=fs.openSync(image,'wx+',0o600);
-  const write=(data,lba)=>{
-    if(fs.writeSync(fd,data,0,data.length,lba*4096)!==data.length)throw Error('Short write building private block image');
-  };
-  try{
-    fs.ftruncateSync(fd,top*4096);
-    write(fw,64);
-    for(const lba of [0,base,base+63,base+69,base+64,base+70,base+95,base+95+942])write(page(lba),lba);
-    if(filesDir&&fs.readdirSync(filesDir).some(name=>name!=='.DS_Store'&&!name.startsWith('._'))){
-      const importer=path.resolve(__dirname,'../../emulator/tools/disk_import.py');
-      const result=spawnSync('python3',[importer,image,'--tree',filesDir,'--write-image','--dir','/',
-        '--part-block',String(base+63)],{stdio:'inherit'});
-      if(result.error)throw result.error;
-      if(result.status!==0)throw Error('Could not stage files on the guest FAT32 volume');
+  const image='retail-disk.raw', bookBase=process.env.NANO7_BOOK_BASE;
+  function populate(file,folder){
+    const importer=path.resolve(__dirname,'../../emulator/tools/disk_import.py');
+    const result=spawnSync('python3',[importer,file,'--tree',folder,'--write-image','--dir','/',
+      '--part-block',String(base+63)],{stdio:'inherit'});
+    if(result.error)throw result.error;
+    if(result.status!==0)throw Error('Could not stage files on the guest FAT32 volume');
+  }
+  if(!bookBase||!fs.existsSync(bookBase)){
+    const fd=fs.openSync(image,'wx+',0o600);
+    const write=(data,lba)=>{
+      if(fs.writeSync(fd,data,0,data.length,lba*4096)!==data.length)throw Error('Short write building private block image');
+    };
+    try{
+      fs.ftruncateSync(fd,top*4096);
+      write(fw,64);
+      for(const lba of [0,base,base+63,base+69,base+64,base+70,base+95,base+95+942])write(page(lba),lba);
+    }finally{fs.closeSync(fd)}
+    if(bookBase){
+      populate(image,path.resolve(__dirname,'book'));
+      fs.renameSync(image,bookBase);
+      console.log('Created book base',bookBase);
     }
-  }finally{fs.closeSync(fd)}
+  }
+  if(bookBase){
+    if(fs.statSync(bookBase).size!==top*4096)throw Error('Unexpected book volume length');
+    const clone=path.resolve(__dirname,'../../emulator/tools/readalong_clone.py');
+    const result=spawnSync('python3',[clone,bookBase,image],{stdio:'inherit'});
+    if(result.error)throw result.error;
+    if(result.status!==0)throw Error('Book cache needs clonefile or reflink support');
+    console.log('Cloned book base',bookBase);
+  }
+  if(filesDir&&fs.readdirSync(filesDir).some(name=>name!=='.DS_Store'&&!name.startsWith('._')))
+    populate(image,filesDir);
   args[1]+=',retail-disk='+image;
 }
 if(process.env.DINT)args[args.indexOf("-d")+1]=process.env.DINT;else if(!process.env.TRACE)args.splice(args.indexOf("-d"),4);

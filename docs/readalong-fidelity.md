@@ -421,3 +421,27 @@ underruns or starves, seven chapter crossings and 215 segment prefetches.
 This is native engine coverage. It omits LVGL pagination, OS scheduling,
 the RetailOS allocator and other apps. It cannot establish device G7.
 Use the ARM scenario for actual rendering and the hardware trace for G7.
+
+## E14. Real-book FAT clone and seeks
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_scale.py --app ../ipod-readalong-codex/build/merged0.zip
+```
+
+Submit via the bus. This uses ipod-readalong/private/thinking-in-systems/
+package-stream. The general runner accepts --cache-book --package DIR
+for presegmented books on a clone-capable filesystem. The first launch
+imports the package once into a sparse runs/ra-book-*.raw. The key covers
+fixture, boot and importer inputs, package paths, inode, size and timestamps.
+Each boot clones that template with APFS clonefile or Linux FICLONE and
+adds its own app, settings, and trace slot. Only the clone goes to QEMU.
+The runner fails if cloning is unavailable. Keep templates and guest
+evidence private. A new app ZIP can reuse the same book. Delete unused
+templates while idle to reclaim space.
+
+Cold run r2c2e9c imported 694 distinct MP3 segments. Warm run rf1f376
+cloned the template without importing a segment. At 25860 ms the ARM
+reader switched to chapter 2 with RACHPRE, RACHRDY, RACHHIT and continuous
+PCM. The Contents storm sought to all eight expected chapter times and
+the playhead then advanced from 25954 to 29183 ms. scale.json records
+the checks. Deliberate seeks are excluded from the continuity interval.

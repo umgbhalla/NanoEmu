@@ -2,6 +2,7 @@
 """Run JSON steps on a disposable, headless ReadAlong guest."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -44,9 +45,32 @@ def stage(args, work):
                         str(getattr(args, "segment_frames", 1280))], check=True)
         audio["stream"] = json.loads(metadata.read_text())
         (package / "manifest.json").write_text(json.dumps(manifest))
+    if getattr(args, "cache_book", False):
+        if args.package is None or package != args.package or getattr(args, "read_fault", None):
+            raise ValueError("cache requires a presegmented package without sector faults")
+        # Key the immutable book volume independently of the app/state overlay.
+        key = hashlib.sha256()
+        for source in [work / "fixture.json", work / "boot.cjs", TOOLS / "disk_import.py"]:
+            key.update(source.read_bytes())
+        for path in sorted(package.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("book cache requires regular files")
+            if path.is_file():
+                st = path.stat()
+                key.update(str((str(path.resolve()), st.st_ino, st.st_size, st.st_mtime_ns,
+                                st.st_ctime_ns)).encode())
+        args.book_base = ROOT / "runs" / ("ra-book-" + key.hexdigest() + ".raw")
+        if not args.book_base.exists():
+            dest = work / "book/Data/ReadAlong/books" / book
+            shutil.copytree(package, dest)
+        package = work / "metadata"
+        package.mkdir()
+        (package / "manifest.json").write_text(json.dumps(manifest))
     subprocess.run(["python3", bootstrap / "stage_demo.py", "--base-disk",
                     args.kit / "nanoapps-disk/Files", "--app", args.app or args.repo / "dist/ReadAlong.zip",
                     "--package", package, "--out", work / "Files", "--no-mock", "--no-autolaunch"], check=True)
+    if getattr(args, "book_base", None):
+        shutil.rmtree(work / "Files/Data/ReadAlong/books" / book)
     (work / "Files" / PATH.lstrip("/")).write_bytes(RESERVED)
 
 
@@ -70,6 +94,9 @@ def _launch(args, work, steps):
                 "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS",
                 "NANO7_READ_FAULT", "NANO7_FAULT_SEGMENT"):
         env.pop(key, None)
+    env.pop("NANO7_BOOK_BASE", None)
+    if getattr(args, "book_base", None):
+        env["NANO7_BOOK_BASE"] = str(args.book_base)
     env.pop("NANO7_HEAP_LIMIT", None)
     if getattr(args, "heap_limit", None) is not None:
         env["NANO7_HEAP_LIMIT"] = str(args.heap_limit)
@@ -188,6 +215,7 @@ def main(argv=None):
     parser.add_argument("--repo", type=Path, default=APP)
     parser.add_argument("--app", type=Path)
     parser.add_argument("--package", type=Path)
+    parser.add_argument("--cache-book", action="store_true", help="clone the immutable book FAT image")
     parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
     parser.add_argument("--fixed", action="store_true", help="schedule input on virtual deadlines")
     parser.add_argument("--shift", type=int, choices=range(6), default=2)
