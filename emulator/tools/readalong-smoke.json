@@ -1,0 +1,17 @@
+[
+  ["wait", 2600], ["tap",139,110,180], ["wait",700],
+  ["tap",180,50,180], ["wait",6500],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["swipe",210,216,25,216,350], ["wait",850],
+  ["tap",180,215,180], ["wait",5000],
+  ["assert-trace","^RASTART "], ["assert-trace","^RAPOS +0x0*[1-9a-f]"],
+  ["shot","reader.png"], ["pinch",[[80,200],[159,200]],[[40,200],[199,200]],300],
+  ["key","volume-up"], ["key","volume-down"],
+  ["key","sleep"], ["wait",1300], ["shot","off.png"],
+  ["key","wake"], ["wait",1000], ["shot","on.png"],
+  ["key","play-pause"], ["wait",600], ["key","home"], ["wait",1300]
+]

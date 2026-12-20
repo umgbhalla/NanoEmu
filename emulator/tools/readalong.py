@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Run JSON steps on a disposable, headless ReadAlong guest."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+from readalong_trace import PATH, RESERVED, decode, disk_ring
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "emulator/tools"
+KIT = ROOT.parent / "NanoEmu/runs/retailos-working-v2"
+APP = ROOT.parent / "ipod-readalong"
+
+
+def stage(args, work):
+    bootstrap = args.repo / "emulator-bootstrap"
+    for name in ("fixture.json", "reset.txt"):
+        shutil.copyfile(args.kit / name, work / name)
+    blob = work / "nanoapps-bootstrap"
+    blob.mkdir()
+    for name in ("meta.json", "disk_bootstrap.relocated.bin"):
+        shutil.copyfile(args.kit / "nanoapps-bootstrap" / name, blob / name)
+    subprocess.run(["python3", bootstrap / "patch_boot.py", "--kit-boot",
+                    ROOT / "runs/retailos-working-v2/boot.cjs", "--out", work / "boot.cjs"], check=True)
+    package = args.package or args.repo / "fixture/dist/the-lantern-keeper"
+    manifest = json.loads((package / "manifest.json").read_text())
+    book = manifest["book"]["id"]
+    if not book or book in (".", "..") or Path(book).name != book:
+        raise ValueError("invalid book id")
+    audio = manifest["audio"]["files"][0]
+    if "stream" not in audio:
+        shutil.copytree(package, work / "book")
+        package = work / "book"
+        metadata = work / "stream.json"
+        subprocess.run(["python3", args.repo / "tools/stream_prep.py", "--audio",
+                        package / audio["file"], "--out-dir", package / "audio",
+                        "--metadata-out", metadata], check=True)
+        audio["stream"] = json.loads(metadata.read_text())
+        (package / "manifest.json").write_text(json.dumps(manifest))
+    subprocess.run(["python3", bootstrap / "stage_demo.py", "--base-disk",
+                    args.kit / "nanoapps-disk/Files", "--app", args.app or args.repo / "dist/ReadAlong.zip",
+                    "--package", package, "--out", work / "Files", "--no-mock", "--no-autolaunch"], check=True)
+    (work / "Files" / PATH.lstrip("/")).write_bytes(RESERVED)
+
+
+def launch(args, work, steps):
+    env = dict(os.environ, NANO7_FILES=str(work / "Files"), NANO7_RTC="snapshot",
+               NANO7_SFX="1", NANO7_READ_US=str(args.read_us), HOST_AUDIO="0",
+               SCREEN="none", NO_WEB="1", PCM="out.wav", MS="0",
+               ICOUNT=f"shift={args.shift},sleep=on")
+    for key in ("NANO7_HOLD_STANDBY", "NANOAPPS_BOOTSTRAP_DIR", "NANO7_FIXTURE",
+                "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS"):
+        env.pop(key, None)
+    cmd = ["node", "boot.cjs", args.qemu.resolve(), args.kit / "NanoInspector-39A10023-SDRAM-32MiB.bin",
+           args.kit / "Firmware.MSE", args.kit / "bootrom-vrom.bin"]
+    log = work / "boot.log"
+    with log.open("w") as out:
+        proc = subprocess.Popen(cmd, cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(1200):
+                run = next(work.glob("nano7-run-*"), None)
+                if run and (run / "qmp.sock").is_socket() and "paused T05" in log.read_text():
+                    break
+                if proc.poll() is not None:
+                    raise RuntimeError(f"boot failed, see {log}")
+                time.sleep(.05)
+            else:
+                raise TimeoutError(log)
+            print("Guest directory", run, flush=True)
+            result = subprocess.run(["node", TOOLS / "readalong.cjs", run],
+                                    input=json.dumps(steps), text=True, timeout=args.timeout)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=15)
+    ring = run / "trace-ring.bin"
+    if ring.exists():
+        # The stock resident only exports the previous boot. Mirror this run
+        # to our reserved slot after the guest has closed its private image.
+        image = run / "retail-disk.raw"
+        disk_ring(image, capture=ring.read_bytes())
+        data = disk_ring(image)
+        if data != ring.read_bytes():
+            raise RuntimeError("FAT readback mismatch")
+        (work / "trace.txt").write_text(decode(data)[2])
+    result.check_returncode()
+    if proc.returncode or not ring.exists():
+        raise RuntimeError(f"guest failed, see {log}")
+
+
+def validate(steps):
+    """Reject incomplete steps before staging or booting."""
+    def number(n):
+        return type(n) is int and 0 <= n <= 2**31 - 1
+
+    def point(p):
+        return (isinstance(p, list) and len(p) == 2 and all(map(number, p))
+                and p[0] < 240 and p[1] < 432)
+
+    def pair(ps):
+        return isinstance(ps, list) and len(ps) == 2 and all(map(point, ps))
+
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("expected a nonempty JSON step array")
+    for step in steps:
+        if not isinstance(step, list) or not step:
+            raise ValueError(f"invalid step {step!r}")
+        op, *a = step
+        if op in ("tap", "swipe", "pinch"):
+            n = 4 if op == "swipe" else 2
+            ok = len(a) in (n, n + 1) and (len(a) == n or number(a[-1]))
+            if op == "pinch":
+                ok = ok and all(map(pair, a[:2]))
+            else:
+                ok = ok and all(point(a[j:j+2]) for j in range(0, n, 2))
+        elif op == "key":
+            ok = (len(a) in (1, 2) and isinstance(a[0], str) and
+                  (len(a) == 1 or (number(a[1]) and a[0] not in ("sleep", "wake"))))
+        elif op == "wait":
+            ok = len(a) == 1 and number(a[0])
+        else:
+            ok = op in ("assert-trace", "shot") and len(a) == 1 and isinstance(a[0], str) and a[0]
+        if not ok:
+            raise ValueError(f"invalid step {step!r}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scenario", type=Path)
+    parser.add_argument("--kit", type=Path, default=KIT)
+    parser.add_argument("--repo", type=Path, default=APP)
+    parser.add_argument("--app", type=Path)
+    parser.add_argument("--package", type=Path)
+    parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
+    parser.add_argument("--shift", type=int, choices=range(6), default=2)
+    parser.add_argument("--read-us", type=int, default=250)
+    parser.add_argument("--timeout", type=int, default=240)
+    args = parser.parse_args()
+    args.kit = args.kit.resolve()
+    if not 0 <= args.read_us <= 100000 or args.timeout <= 0:
+        parser.error("invalid read cost or timeout")
+    steps = json.loads(args.scenario.read_text())
+    validate(steps)
+    work = Path(tempfile.mkdtemp(prefix="ra-", dir=ROOT / "runs"))
+    print("Run", work, flush=True)
+    stage(args, work)
+    launch(args, work, steps)
+    print("PASS", work)
+
+
+if __name__ == "__main__":
+    main()

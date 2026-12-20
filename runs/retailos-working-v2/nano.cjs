@@ -26,7 +26,7 @@ async function connect(run, onEvent = () => {}, { guestTime = false } = {}) {
       const timeout = setTimeout(() => {
         pending.delete(id);
         reject(Error(`QMP timeout for ${execute}`));
-      }, 5000);
+      }, guestTime ? 30000 : 5000);
       pending.set(id, {
         resolve: value => { clearTimeout(timeout); resolve(value); },
         reject: error => { clearTimeout(timeout); reject(error); },
@@ -165,7 +165,7 @@ async function connect(run, onEvent = () => {}, { guestTime = false } = {}) {
       if (now > last) changed = Date.now();
       if (Date.now() - changed > 5000) throw Error('guest timer stopped');
       last = now;
-      await sleep(Math.min(25, Math.max(1, (target - now) / 2000)));
+      await sleep(Math.min(200, Math.max(1, (target - now) / 2000)));
     }
   }
   const delay = guestTime ? guestWait : sleep;

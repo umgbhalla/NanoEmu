@@ -133,3 +133,42 @@ The guest does not write it. The decoder prints the last 256 entries in
 chronological order and reports total entries on stderr. The smoke test
 read 297 entries total, retained 256 and ended with RAUNLD. For long runs,
 place assertions before the markers roll out of the ring.
+
+## E6. Run from ReadAlong tools
+
+```sh
+T=/Users/zeus/hub/NanoEmu-codex/emulator/tools
+python3 "$T/readalong.py" "$T/readalong-smoke.json" --app ../dist/ReadAlong.zip
+```
+
+The command above assumes the current directory is ReadAlong's tools/.
+Omit --app to use the sibling ipod-readalong/dist/ReadAlong.zip. Use
+--repo, --kit, --package or --qemu to override the paths. Build QEMU first.
+The runner needs Python 3, Node, ffmpeg, the existing kit bootstrap blob
+and its private 39A10023 inputs. It stages a private disk, segments the
+default Lantern narration if necessary, uses real audio, then drives the
+stock language and Home screens. The six swipes assume the official disk
+icon order. Everything goes under a new runs/ra-* directory. Each run
+keeps a sparse 16 GB logical image, about 225 MiB allocated for Lantern.
+
+Use a JSON array of steps. Coordinates are 0..239 and 0..431. Times are
+guest milliseconds. The process timeout defaults to 240 host seconds.
+
+| Step | Action |
+| --- | --- |
+| `["tap",60,410,180]` | Tap with optional hold time |
+| `["swipe",210,216,25,216,350]` | Drag with optional duration |
+| `["pinch",[[80,200],[159,200]],[[40,200],[199,200]],300]` | Move a pair |
+| `["key","sleep"]` | Request and check display off. Use wake to restore, or a button from E4 |
+| `["wait",4500]` | Wait on the guest timer |
+| `["shot","reader.png"]` | Save a PNG or PPM in the guest directory |
+| `["assert-trace","^RASTART "]` | Match a multiline JavaScript regex against the current ring |
+
+The run directory contains boot.log, trace.txt, out.wav and out.wav.csv.
+The nested guest directory contains boot.err, shots, trace-ring.bin and
+retail-disk.raw. PASS means all steps and FAT readback succeeded. Use the
+separate SFX check for audio. The smoke run exercised all seven operations.
+For firmware-free regression checks run `python3 emulator/tools/test_readalong.py -v`.
+The qtest case links NEXT mid-block, verifies ownership and source counters,
+then withholds a refill for 100 ms. It checks 4410 missing frames, a
+441-frame tail, W1C status and the exact stereo bytes.
