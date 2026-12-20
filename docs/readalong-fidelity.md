@@ -543,3 +543,25 @@ session fails. Keep the backup and reports private. If calibration alone
 is interrupted, retry readalong-calibrate with the saved lantern.txt
 and --app pointing to the session's ReadAlong.zip. Eject through Finder
 after inspection. No firmware operation is part of this workflow.
+
+## E18. Sample-accurate G5 join
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_scale.py --app ../ipod-readalong-codex/build/mono1.zip
+nice -n 10 env RA_JOIN_WORK=runs/ra-fdx18808 python3 emulator/tools/test_readalong_join.py -v
+```
+
+Submit these commands as separate bus jobs. The scale runner requires
+the ordered chapter prefetch, ready and hit markers. It reads the join
+from the first two contiguous chapter entries on the same track. It
+checks every descriptor and timestamp from playback start through at
+least one second beyond the join. It also compares the entire WAV prefix
+with an independent continuous decode of complete source MP3 frames
+using ReadAlong's pcm_check.c. A splice, wrong sample, unpaired descriptor,
+padding or drain fails. Silence already in the book is valid.
+
+On the 694-segment book, r3ac962 (mono1) and rf402f7 (seek1) crossed at
+25860 ms, output frame 1140426. Both had zero gap frames and matched
+1185408/1185408 stereo frames. See join.json and scale.json. Run rd821a7
+changed one bit at the join in a temporary WAV copy. The checker identified
+the exact bad frame. The eight later manual seeks are graded separately.
