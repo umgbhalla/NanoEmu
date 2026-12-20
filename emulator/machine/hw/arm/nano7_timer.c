@@ -17,9 +17,9 @@
  * DATA0=6000 -> 500 Hz). Every channel runs in periodic mode: on each
  * DATA0 expiry the enabled CON bits 12..14 are latched as pending.
  *
- * +0x84 and +0xb4 (= TECNT) keep the old free-running ~16 MHz counter
- * behaviour used for busy-wait delays; everything else outside the
- * channel registers is a write-store / read-back regfile (never written
+ * +0x84 and +0xb4 (= TECNT) read the free-running microsecond counter.
+ * NanoApps hb_lv_surface.c reads the same tick at +0x484. Other offsets
+ * outside the channel registers use a read-back regfile (never written
  * = 0xff, like the generic regfile it replaces; +0x88 = PLL config).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -164,7 +164,7 @@ static uint64_t tmr_read(void *opaque, hwaddr offset, unsigned size)
     hwaddr reg;
     int n;
 
-    if (offset == 0x84 || offset == 0xb4) {
+    if (offset == 0x84 || offset == 0xb4 || offset == 0x484) {
         return (uint32_t)tmr_usec(s);
     }
     if (offset == 0x80) {

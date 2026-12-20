@@ -172,3 +172,20 @@ For firmware-free regression checks run `python3 emulator/tools/test_readalong.p
 The qtest case links NEXT mid-block, verifies ownership and source counters,
 then withholds a refill for 100 ms. It checks 4410 missing frames, a
 441-frame tail, W1C status and the exact stereo bytes.
+
+### Timer and interaction regression
+
+The NanoApps LVGL tick callback reads 0x3c700484. Before the fix it read
+0xffffffff indefinitely even while 0x3c700084 advanced. Both now return
+the low word of the guest microsecond clock. The qtest above also checks
+that a 16 KiB read at 250 us per sector is busy at 999999 ns and ready at
+1000000 ns while audio advances.
+
+On the same threaded app build, the earlier reader and wake screenshots
+were identical. With the timer alias, a 4500 ms black-screen hold and wake
+advanced the reader from 0:41 to 0:34 left, with the third cue highlighted.
+Two taps at (60,410) produced Paused then Playing and matching RAPAUS and
+RARESUM at 0x3974. Home produced RAJOIN. A deliberate pause replaced the
+voice, so grade uninterrupted audio separately. This test used the
+emulator's stock resident. It cannot certify a physical key claim,
+hardware timing or panel behavior.
