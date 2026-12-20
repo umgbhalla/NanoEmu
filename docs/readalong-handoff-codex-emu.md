@@ -9,9 +9,9 @@ under runs/ra-session-y4u6x7h1. Never access the physical iPod as an agent.
 
 E16 6e34d4e waits up to 120 s for the same mount, checks identity and
 records the session 2 gestures separately. Thirteen mocked tests passed.
-E13 r48dc97, runs/ra-calibrate-qmntohyy/result.json, passed both loop and
+E13 r6d3e0a, runs/ra-calibrate-vy7i3a72/result.json, passed both loop and
 underrun gates. Maximum loops were 127/130 ms and 101/117 ms (guest/device).
-Interactive peak read was 5.9/10.7 ms. See readalong-fidelity.md E13 for
+Interactive peak read was 6.0/10.7 ms. See readalong-fidelity.md E13 for
 the two-trace command, limitations and cost refinements. E20 [nano-ci](nano-ci.md)
 passed Calculator and calibrated ReadAlong in r7c4474 and r18d261.
 
@@ -43,7 +43,7 @@ worktrees. The following evidence is local unless explicitly marked device.
 | E10 | ReadAlong tools/gate submits one nice job. RC1 03b6c3ec passed 10/10 in 73.01 s, r744628, 2147328 frames. | fc20e07, 9607300 |
 | E11 | Regional RGB thresholds and changed-pixel budgets. F4 light/dark Library, Reader and Contents, eight panels, 24 regions. | a96e359, 93f1519 |
 | E12 | Native app, minimp3, chapter loader, S5 voice and first-fit heap. Two virtual hours within seconds. | b2657fb |
-| E13 | Session 1 initially failed (+100%, -38%, +79%). Two matched replays now pass E8. Check the remaining read errors above. | 4eb93f0 |
+| E13 | Session 1 initially failed (+100%, -38%, +79%). Two matched replays now pass E8. The final profile uses 1300 us/file read. Check the remaining read errors above. | 4eb93f0 |
 | E14 | FAT clonefile cache, 694 distinct segments. Warm clone imports none. Eight out-of-order seeks recovered. | 3b865b0 |
 | E15 | Volume GPIO edges and five 3620 mV ADC samples. Jack detection, Music coexistence and ducking are hardware-only. | cde7b95 |
 | E16 | Operator kit, backups and two live captures. Two pinned resident hashes, AppleDouble handling, Spotlight eject retry. Thirteen mocked tests, verified remount polling and session 2 checklist. | ee38969 through 6e34d4e |

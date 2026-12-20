@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 # Session 1. Fixed replay only. Defaults stay compatible with existing goldens.
-SESSION_1 = dict(shift=2, read_us=390, cpu_permille=1475, file_us=1150, scheduler_ms=1)
+SESSION_1 = dict(shift=2, read_us=390, cpu_permille=1475, file_us=1300, scheduler_ms=1)
 
 
 def costs(shift, read_us, cpu_permille=1000, file_us=0, scheduler_ms=2):
@@ -16,7 +16,7 @@ def costs(shift, read_us, cpu_permille=1000, file_us=0, scheduler_ms=2):
     ns = (1 << shift) * cpu_permille / 1000
     return {"scheduler_ms": scheduler_ms, "file_read_us": file_us,
             "ns_per_instruction": ns, "fat_us_per_KiB": read_us / 4,
-            "lvgl_flush_ns_per_pixel": ns * 7,
+            "lvgl_flush_ns_per_pixel": round(ns * 7, 3),
             "thumb_decode_us_per_frame": ns * 1977034 / 1000,
             "vfp_decode_us_per_frame": ns * 177904.5 / 1000}
 

@@ -403,20 +403,28 @@ trial, plus one baseline. Use --session-1 with readalong.py to apply
 the checked-in table. Allow 10500 ms after the second launcher tap
 instead of 6500 ms when scheduling the first swipe.
 
-Session 1 training run r48dc97 (app 03b6c3ec, build r07eb5f) used
-5.9 ns/instruction, 390 us/sector and 1150 us/file read. The raw report
-is runs/ra-calibrate-qmntohyy/result.json. Both E8 gates passed.
-The read model still understated the interactive peak by 44.9% and
-the Lantern segment total by 20.5%. This is calibration evidence only.
+Session 1 training run r6d3e0a (app 03b6c3ec, build r07eb5f) selected
+5.9 ns/instruction, 390 us/sector and 1300 us/file read. Both E8 gates
+passed. Eleven of twelve diagnostics fell within 20%. The interactive
+peak read was 43.9% low. Keep using real captures for long-tail latency.
+The two traces were used during fitting. A new capture is needed to
+check predictive accuracy.
 
 | Measurement | Lantern device | Lantern guest | Interactive device | Interactive guest |
 | --- | ---: | ---: | ---: | ---: |
 | Average loop ms | 20.44 | 20.44 | 20.8 | 20.6 |
 | Maximum loop ms | 130 | 127 | 117 | 101 |
-| Maximum tick ms | 14.2 | 14.9 | 16.5 | 14.8 |
-| Total segment ms | 78 | 62 | 133 | 127 |
-| Slowest read ms | 28.1 | 26.2 | 10.7 | 5.9 |
+| Maximum tick ms | 14.2 | 14.9 | 16.5 | 17.9 |
+| Total segment ms | 78 | 64 | 133 | 141 |
+| Slowest read ms | 28.1 | 26.4 | 10.7 | 6.0 |
 | Reported underruns | 0 | 0 | 0 | 0 |
+
+The raw report is runs/ra-calibrate-vy7i3a72/result.json. This run used
+--refine 1 from bac93e4. Its initial 1150 us/file trial repeated r48dc97
+(runs/ra-calibrate-qmntohyy/result.json) byte for byte on both trace,
+WAV and replay outputs. The 1300 us trial brought Lantern segment total
+from 62 to 64 ms. For earlier G2 comparisons, retain the 1150 us report.
+New --session-1 runs start with the selected 1300 us cost.
 
 To install the ReadAlong gate wrapper from that project's root, run
 `install -m 755 /Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-integration/gate tools/gate`.
