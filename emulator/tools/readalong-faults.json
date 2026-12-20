@@ -6,10 +6,10 @@
     "cases": [
       {"name": "slow-jittery-fat",
        "steps": [["wait", 9800], ["shot","dark.png"]],
-       "pass": ["read-delay", "playing"]},
+       "pass": ["read-delay", "playing", "continuous"]},
       {"name": "sleep-mid-load",
        "steps": [["key","wake"], ["wait",3200], ["shot","awake.png"]],
-       "pass": ["power-during-read", "dark-then-awake", "progress"]}
+       "pass": ["power-during-read", "dark-then-awake", "progress", "continuous"]}
     ]
   },
   {

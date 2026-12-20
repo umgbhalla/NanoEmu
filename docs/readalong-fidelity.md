@@ -280,8 +280,10 @@ Storage uses 256-frame segments to exercise a crossing early. The importer
 maps the second segment to its actual FAT sectors. The heap test changes
 the largest-block query in the private assisted OS only while RAOPEN is in
 the recent trace. It exercises refusal logic, not allocator fragmentation.
-The packaged app, resident and loader checks stay intact. These scenarios
-test recovery. A separate uninterrupted run grades audio continuity.
+The packaged app, resident and loader checks stay intact. Both storage cases require at least 12 seconds of continuous PCM across
+the entire profile, no early drain, gap, padding, replacement or dropped
+bytes, and no RAUND, RADEC or RAERR at either checkpoint. A separate
+uninterrupted run grades complete playback through EOF.
 
 ## E10. Merge gate
 

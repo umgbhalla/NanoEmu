@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from readalong import APP, KIT, ROOT, TOOLS, discard_staging, launch, stage, validate
 from readalong_trace import decode
+from sfx_check import grade
 
 
 def opening():
@@ -38,6 +39,10 @@ def check(work, checkpoints):
     log = (guest / "boot.err").read_text()
     with (work / "out.wav.csv").open() as f:
         audio = list(csv.DictReader(f))
+    # The storage timeline must remain continuous throughout both faults.
+    clean = None
+    if any("continuous" in c["pass"] for c, _ in checkpoints):
+        clean = not grade(work / "out.wav", min_ms=12000)["issues"]
     previous = 0
     results = {}
     for case, i in checkpoints:
@@ -45,6 +50,7 @@ def check(work, checkpoints):
         pos = [int(n, 0) for n in re.findall(r"^RAPOS +(0x\w+) 0x00000001", text, re.M)]
         reports = re.findall(r"^\[nano7-fault\] lba=.*extra_us=(\d+) jitter_us=(\d+)", log, re.M)
         checks = {
+            "continuous": lambda: clean and not re.search(r"^(RAUND|RADEC|RAERR) +", text, re.M),
             "read-delay": lambda: bool(reports) and all(int(a) > int(b) > 0 for a, b in reports),
             "playing": lambda: len(pos) >= 2 and pos[-1] > pos[0] and "RASTART " in text,
             "power-during-read": lambda: all(f"power={v} pending=1" in log for v in (1, 0)),
