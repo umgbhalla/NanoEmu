@@ -11,6 +11,7 @@
 #include "exec/address-spaces.h"
 #include "nano7_bootdisk.h"
 #include "nano7_clock.h"
+#include "nano7_pmu.h"
 #include "qemu/cutils.h"
 
 #define SECTOR_BYTES 4096
@@ -28,6 +29,11 @@ typedef struct Nano7BootDisk {
     uint64_t reads, writes, bytes, charged_us;
     unsigned read_us;
     int64_t ready_ns;
+    uint32_t first, length, seed;
+    unsigned extra_us, jitter_us, hits;
+    QEMUTimer *power;
+    bool pressed;
+    uint32_t heap_limit;
 } Nano7BootDisk;
 
 static Nano7BootDisk *bootdisk_singleton;
@@ -43,6 +49,41 @@ static void bootdisk_report(void)
                 " us charged to reads\n", s->read_us, s->charged_us);
     }
     close(s->fd);
+}
+
+/* Inject a power edge inside a specific staged read. The 400 ms stall
+ * keeps the read pending through the 200 ms button hold. */
+static void power_edge(void *opaque)
+{
+    Nano7BootDisk *s = opaque;
+    int64_t now = nano7_now_ns();
+
+    s->pressed = !s->pressed;
+    fprintf(stderr, "[nano7-fault] power=%u pending=%u t_us=%" PRId64 "\n",
+            s->pressed, now < s->ready_ns, now / 1000);
+    nano7_pmu_button(NANO7_BTN_POWER, s->pressed);
+    if (s->pressed) {
+        nano7_timer_mod(s->power, now + 200000000);
+    }
+}
+
+static uint64_t read_fault(Nano7BootDisk *s)
+{
+    if (!s->length || s->lba >= s->first + s->length ||
+        s->lba + s->count <= s->first) {
+        return 0;
+    }
+    s->seed = s->seed * 1664525u + 1013904223u;
+    uint32_t jitter = s->seed % (s->jitter_us + 1);
+    uint64_t extra = (uint64_t)s->extra_us * s->count + jitter;
+
+    if (++s->hits == 1 && s->power) {
+        extra += 400000;
+        nano7_timer_mod(s->power, nano7_now_ns() + 10000000);
+    }
+    fprintf(stderr, "[nano7-fault] lba=%u count=%u extra_us=%" PRIu64
+            " jitter_us=%u\n", s->lba, s->count, extra, jitter);
+    return extra;
 }
 
 static uint32_t bootdisk_command(Nano7BootDisk *s, uint32_t command)
@@ -90,7 +131,7 @@ static uint32_t bootdisk_command(Nano7BootDisk *s, uint32_t command)
         s->reads++;
         /* Charge the assisted FAT volume only, not firmware staging. */
         if (s->read_us && s->lba >= 0xc07f) {
-            uint64_t cost = (uint64_t)s->count * s->read_us;
+            uint64_t cost = (uint64_t)s->count * s->read_us + read_fault(s);
             s->ready_ns = nano7_now_ns() + cost * 1000;
             s->charged_us += cost;
         }
@@ -113,6 +154,28 @@ static uint64_t bootdisk_read(void *opaque, hwaddr off, unsigned size)
 {
     Nano7BootDisk *s = opaque;
 
+    if (off == 16 && s->heap_limit) {
+        /* The resident needs the full heap to load the app. Limit the
+         * reported block size only during the book-open allocation path. */
+        AddressSpace *as = &address_space_memory;
+        uint32_t ring = ldl_le_phys(as, 0x086c9b84 + 0x150);
+        if (ring >= 0x08d00000 && ring <= DISK_RAM_END - 4112 &&
+            ldl_le_phys(as, ring) == 0x48425452) {
+            uint32_t count = ldl_le_phys(as, ring + 8);
+            for (unsigned i = 1; i <= MIN(count, 32u); i++) {
+                uint32_t entry = ring + 16 + ((count - i) % 256) * 16;
+                uint32_t tag = ldl_le_phys(as, entry);
+                if (tag == 0x49584558) { /* XEXIT */
+                    break;
+                }
+                if (tag == 0x504f4152 && ldl_le_phys(as, entry + 4) == 0x20204e45) {
+                    fprintf(stderr, "[nano7-fault] heap_limit=%u\n", s->heap_limit);
+                    return s->heap_limit;
+                }
+            }
+        }
+        return UINT32_MAX;
+    }
     if (off == 0 && s->ready_ns && nano7_now_ns() < s->ready_ns) {
         return 2;
     }
@@ -162,9 +225,33 @@ void nano7_bootdisk_attach(MemoryRegion *parent, const char *image)
         exit(EXIT_FAILURE);
     }
     s->sectors = st.st_size / SECTOR_BYTES;
+    const char *heap = getenv("NANO7_HEAP_LIMIT");
+    if (heap && (qemu_strtoui(heap, NULL, 10, &s->heap_limit) || !s->heap_limit)) {
+        error_report("invalid heap limit");
+        exit(EXIT_FAILURE);
+    }
+    const char *fault = getenv("NANO7_READ_FAULT");
+    if (fault) {
+        FILE *map = fopen("segment.lba", "r");
+        unsigned power;
+
+        if (!map || fscanf(map, "%u %u", &s->first, &s->length) != 2 ||
+            s->first >= s->sectors || !s->length || s->length > s->sectors - s->first ||
+            !s->read_us || sscanf(fault, "%u,%u,%u", &s->extra_us,
+                                  &s->jitter_us, &power) != 3 ||
+            s->extra_us > 100000 || s->jitter_us > 1000000 || power > 1) {
+            error_report("bad ReadAlong read fault or missing segment");
+            exit(EXIT_FAILURE);
+        }
+        fclose(map);
+        if (power) {
+            s->power = timer_new_ns(QEMU_CLOCK_VIRTUAL, power_edge, s);
+            nano7_clock_track(s->power, true);
+        }
+    }
     s->trace = getenv("NANO7_BOOTDISK_TRACE") != NULL;
     bootdisk_singleton = s;
     atexit(bootdisk_report);
-    memory_region_init_io(&s->io, NULL, &bootdisk_ops, s, "nano7.bootdisk", 16);
+    memory_region_init_io(&s->io, NULL, &bootdisk_ops, s, "nano7.bootdisk", heap ? 20 : 16);
     memory_region_add_subregion_overlap(parent, 0x38a00f00, &s->io, 1);
 }

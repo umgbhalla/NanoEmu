@@ -233,6 +233,9 @@ static void tp_reply(Nano7TouchState *s)
         r[4] = -(r[0] + r[1] + r[2] + r[3]);
         p[0] = 0x44;
         p[2] = TP_REC_OFF;
+        if (contacts == 2 && getenv("NANO7_REPLAY")) {
+            fprintf(stderr, "[nano7-touch] pair fetched state=%u\n", rep->state);
+        }
         p[0x10] = contacts;
         p[0x11] = TP_REC_STRIDE;
         for (i = 0; i < contacts; i++) {

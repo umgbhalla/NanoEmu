@@ -254,3 +254,30 @@ Exit 0 requires worst and average loop times and underruns within 20%.
 Exit 1 indicates a miss. Exit 2 indicates insufficient or unmatched
 evidence. The launch-only device trace lacks both S3 markers. The
 20% hardware prediction target remains unverified.
+
+## E9. Fault scenarios
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_faults.py --app /path/to/ReadAlong.zip
+```
+
+The six cases in emulator/tools/readalong-faults.json share three sequential
+cold boots. Select one with --profile storage, pressure or controls. The
+runner preserves checks.json and evidence and removes the private disk.
+Each case has its own observation point and pass rules.
+
+| Case | Injected condition | Required observation |
+| --- | --- | --- |
+| slow-jittery-fat | 1600 us extra per sector plus seeded jitter up to 3700 us per request | targeted reads charged, playhead advances |
+| sleep-mid-load | first s0001.mp3 read held 400 ms | both PMU edges pending during read, black frame, wake and progress |
+| low-heap | report at most 256 KiB largest block during book open | RAERR 4 with limit, no playback, clean Home |
+| tap-storm | 12 taps, 45 ms down and up | 12 presses and playback |
+| pinch-storm | 6 paired spreads | guest SPI fetches 6 paired starts and ends, playhead advances |
+| home-mid-play | Home while narration active | XEXIT, RAUNLD and voice drain |
+
+Storage uses 256-frame segments to exercise a crossing early. The importer
+maps the second segment to its actual FAT sectors. The heap test changes
+the largest-block query in the private assisted OS only while RAOPEN is in
+the recent trace. It exercises refusal logic, not allocator fragmentation.
+The packaged app, resident and loader checks stay intact. These scenarios
+test recovery. A separate uninterrupted run grades audio continuity.

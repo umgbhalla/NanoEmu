@@ -1,0 +1,38 @@
+[
+  {
+    "name": "storage",
+    "segment_frames": 256,
+    "read_fault": {"segment": 1, "extra_us": 1600, "jitter_us": 3700, "sleep": true},
+    "cases": [
+      {"name": "slow-jittery-fat",
+       "steps": [["wait", 9800], ["shot","dark.png"]],
+       "pass": ["read-delay", "playing"]},
+      {"name": "sleep-mid-load",
+       "steps": [["key","wake"], ["wait",3200], ["shot","awake.png"]],
+       "pass": ["power-during-read", "dark-then-awake", "progress"]}
+    ]
+  },
+  {
+    "name": "pressure",
+    "heap_limit": 262144,
+    "cases": [
+      {"name": "low-heap",
+       "steps": [["wait",4200], ["shot","fallback.png"], ["key","home"], ["wait",3200]],
+       "pass": ["memory-refusal","home"]}
+    ]
+  },
+  {
+    "name": "controls",
+    "cases": [
+      {"name":"tap-storm",
+       "steps":[["wait",3200], ["repeat",12,[["tap",186,326,45],["wait",45]]], ["wait",1600]],
+       "pass":["tap-count","playing"]},
+      {"name":"pinch-storm",
+       "steps":[["repeat",6,[["pinch",[[80,200],[159,200]],[[40,200],[199,200]],150],["wait",60]]], ["wait",1600]],
+       "pass":["pair-count","progress"]},
+      {"name":"home-mid-play",
+       "steps":[["key","home"],["wait",4000],["shot","home.png"]],
+       "pass":["home","voice-drained"]}
+    ]
+  }
+]

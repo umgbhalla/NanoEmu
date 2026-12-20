@@ -197,6 +197,14 @@ def main():
                     if size > 0xffffffff:
                         sys.exit('%s exceeds FAT32 file size' % name)
                     entries = allocate(size, name)
+                    # Fixed replay can target a segment without guessing FAT LBAs.
+                    if (a.write_image and name == os.getenv("NANO7_FAULT_SEGMENT")
+                            and "/Data/ReadAlong/books/" in filename):
+                        if entries[-1] - entries[0] + 1 != len(entries):
+                            raise ValueError("fault segment must be contiguous")
+                        first = (fat.base + fat.coff(entries[0])) // BLK
+                        with open("segment.lba", "x") as out:
+                            print(first, (size + BLK - 1) // BLK, file=out)
                     for i, cl in enumerate(entries):
                         amount = min(fat.csize, size - i * fat.csize)
                         chunk = src.read(amount)

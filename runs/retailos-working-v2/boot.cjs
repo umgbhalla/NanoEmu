@@ -64,6 +64,16 @@ if(!legacyDisk){
     for(const [i,insn] of code.entries())patched.writeUInt16LE(insn,entry-0x8000000+2*i);
     patched.writeUInt32LE(0x38a00f00,entry-0x8000000+2*code.length);
   }
+  if(process.env.NANO7_HEAP_LIMIT){
+    // Clamp the largest-block query on the assisted guest after RAOPEN.
+    // Reuse the replaced read routine's tail. The app and loader stay intact.
+    if(patched.readUInt32LE(0xcbc8)!==0xbd089800)throw Error('Unexpected heap epilogue');
+    patched.writeUInt32LE(0xb4eaf143,0xcbc8); // b.w 0x085505a0
+    // ldr r0,[sp]; read limit; cmp; it hi; movhi r0,r1; pop {r3,pc}
+    [0x9800,0x4903,0x6809,0x4288,0xbf88,0x4608,0xbd08,0].forEach(
+      (v,i)=>patched.writeUInt16LE(v,0x5505a0+2*i));
+    patched.writeUInt32LE(0x38a00f10,0x5505b0);
+  }
   if(process.env.NANO7_SFX==='1'){
     // 39A10023 only. Borrow the unreachable body of the replaced disk read
     // for a Thumb shim and synthetic voice (0x085504e0..0x0855055f).

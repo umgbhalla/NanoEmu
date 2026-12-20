@@ -39,7 +39,8 @@ def stage(args, work):
         metadata = work / "stream.json"
         subprocess.run(["python3", args.repo / "tools/stream_prep.py", "--audio",
                         package / audio["file"], "--out-dir", package / "audio",
-                        "--metadata-out", metadata], check=True)
+                        "--metadata-out", metadata, "--frames-per-segment",
+                        str(getattr(args, "segment_frames", 1280))], check=True)
         audio["stream"] = json.loads(metadata.read_text())
         (package / "manifest.json").write_text(json.dumps(manifest))
     subprocess.run(["python3", bootstrap / "stage_demo.py", "--base-disk",
@@ -54,8 +55,17 @@ def launch(args, work, steps):
                SCREEN="none", NO_WEB="1", PCM="out.wav", MS="0",
                ICOUNT=f"shift={args.shift},sleep=on")
     for key in ("NANO7_HOLD_STANDBY", "NANOAPPS_BOOTSTRAP_DIR", "NANO7_FIXTURE",
-                "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS"):
+                "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS",
+                "NANO7_READ_FAULT", "NANO7_FAULT_SEGMENT"):
         env.pop(key, None)
+    env.pop("NANO7_HEAP_LIMIT", None)
+    if getattr(args, "heap_limit", None) is not None:
+        env["NANO7_HEAP_LIMIT"] = str(args.heap_limit)
+    if getattr(args, "read_fault", None):
+        fault = args.read_fault
+        env["NANO7_FAULT_SEGMENT"] = "s%04d.mp3" % fault["segment"]
+        env["NANO7_READ_FAULT"] = "%d,%d,%d" % (
+            fault["extra_us"], fault["jitter_us"], int(fault["sleep"]))
     fixed = getattr(args, "fixed", False)
     env.pop("NANO7_REPLAY", None)
     if fixed:
