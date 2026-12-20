@@ -14,7 +14,10 @@ import zipfile
 from readalong import APP, ROOT, TOOLS, prepare_book
 
 SDK = APP.parent / "ipod-nano7-repos/nfzerox__NanoApps"
-RESIDENT = "c79da25880cecb0f39f0f7da395b9f8b00dc374fa4c3d9a56f9e26f4fefb2091"
+RESIDENT = {
+    "c79da25880cecb0f39f0f7da395b9f8b00dc374fa4c3d9a56f9e26f4fefb2091": "stock-backup",
+    "eea4c2d6e7cae78c6aab17e64686579ea2724575ee4c30b0cdc42127ad376cb8": "patched",
+}
 APPDIR = Path("Apps/ReadAlong.nanoapp")
 DATA = Path("Data/ReadAlong")
 LANTERN = "the-lantern-keeper"
@@ -67,7 +70,7 @@ def identity(root, fake):
             info.get("BusProtocol") == "USB" and info.get("VolumeUUID") and
             info.get("FilesystemType") == "msdos", "not an external USB FAT volume")
     resident = sha(root / "Library/resident.hbapp")
-    require(resident == RESIDENT, "unknown resident hash, stopped before writing")
+    require(resident in RESIDENT, "unknown resident hash, stopped before writing")
     return (info["VolumeUUID"], resident)
 
 
@@ -96,6 +99,7 @@ def install(root, out, fixture, ident, fake):
     pos = root / DATA / "state" / (LANTERN + ".pos")
     snapshots["lantern_mtime_ns"] = pos.stat().st_mtime_ns if pos.exists() else None
     snapshots["resident_sha256"] = ident[1]
+    snapshots["resident_variant"] = "fake" if fake else RESIDENT[ident[1]]
     (backup / "inventory.json").write_text(json.dumps(snapshots, indent=2))
     require(identity(root, fake) == ident, "volume changed during backup")
     data = root / DATA
