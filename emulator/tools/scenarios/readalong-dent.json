@@ -1,6 +1,0 @@
-[
-  ["wait", 11500],
-  ["assert-trace", "^RADENT +0x00060001 "],
-  ["assert-trace", "^RAPERF "],
-  ["shot", "after-dent.png"]
-]

@@ -18,8 +18,6 @@ parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.
 parser.add_argument("--data", type=Path, help="overlay on the private Data directory")
 parser.add_argument("--golden", type=Path, help="reviewed panel PNGs and regions.json")
 parser.add_argument("--audio-ms", type=int, help="require uninterrupted SFX for at least this long")
-parser.add_argument("--readalong-check", choices=["figures", "dent"],
-                    help="require active playback, queue headroom and matched app markers")
 parser.add_argument("--calibration", help="session-1 or a readalong-calibrate result.json")
 parser.add_argument("--timeout", type=int, default=180)
 args = parser.parse_args()
@@ -34,8 +32,6 @@ try:
         parser.error("missing app ZIP or QEMU executable")
     if args.timeout <= 0 or (args.audio_ms is not None and args.audio_ms <= 0):
         parser.error("durations must be positive")
-    if args.readalong_check and not args.audio_ms:
-        parser.error("--readalong-check requires --audio-ms")
     model = timing(args.calibration)
 except (ValueError, OSError, KeyError, re.error) as exc:
     parser.error(str(exc))

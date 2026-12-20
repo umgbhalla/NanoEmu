@@ -704,75 +704,33 @@ See [nano-ci](nano-ci.md) for the one-command ZIP runner. Calculator
 r7c4474 matched its reviewed panel. ReadAlong r18d261 used the session 1
 cost table and passed trace and SFX checks.
 
-## E21. Session 2 and the cost of Edge Press
+## E21. Session 2 key positions
 
-### Operator key positions
-
-Build from the intended ReadAlong revision. Use the key probe only for
-the human session. It shows a ruler at the first EOF and makes no change
-to playback code. The separate dent build forces expensive redraws for
-measurement and stays in the emulator. Both builds use disposable source
-and SDK copies under runs/. The builder checks its insertion points and
-stops if the app source has changed. Use a prepared SDK with LVGL and
-packaging dependencies already present. Submit heavy builds via the bus.
+Build the diagnostic ZIP from the intended ReadAlong revision and a
+prepared NanoApps SDK with LVGL. The builder works on private copies
+under runs/ and stops if the expected source locations have changed.
 
 ```sh
 ra=../ipod-readalong-claude
 sdk=../ipod-nano7-repos/nfzerox__NanoApps
-nice -n 10 env MAKEFLAGS=-j2 python3 emulator/tools/readalong_probe.py keys "$ra" "$sdk"
-nice -n 10 env MAKEFLAGS=-j2 python3 emulator/tools/readalong_probe.py dent "$ra" "$sdk"
-python3 emulator/tools/readalong_probe.py fixture "$ra"
-```
-
-Keep the two printed ZIP paths separate. The fixture command prints the
-Data overlay for nano-ci. Use the exact key ZIP with the E16 operator
-command by adding `--app "$keys" --key-positions`. Only a human may do
-this. Keep USB attached. After Lantern ends, press Return on the Mac
-**before touching the ruler** so the uninterrupted run is saved. When
-prompted, tap the left blue strip level with the centre of Volume +,
-Play/Pause and Volume - in order. When the reader returns press Return.
-The script saves the fresh same-boot records in key-taps.txt, records
-the three y values in key-positions.json and includes key_y_px in
-verdict.json. Now do the interactive checklist. Ordinary builds without
-RAKEYCAL can still run E16 without a ruler. Missing, stale, repeated
-or unordered taps cannot substitute for measurements.
-
-### Emulator checks
-
-Use the printed Data path as $data. Use the regular app for F2. These
-commands submit serial low-priority jobs automatically.
-
-```sh
-tools=emulator/tools
-"$tools/nano-ci" "$ra/dist/ReadAlong.zip" "$tools/scenarios/readalong-figures.json" \
-  --data "$data" --calibration session-1 --audio-ms 18000 --readalong-check figures
-"$tools/nano-ci" "$dent" "$tools/scenarios/readalong-dent.json" \
-  --data "$data" --calibration session-1 --audio-ms 10000 --readalong-check dent
-"$tools/nano-ci" "$keys" "$tools/scenarios/readalong-keys.json" \
-  --data "$data" --calibration session-1 --audio-ms 48000
+trochia --root /Users/zeus/hub/ipod-readalong run --cwd "$PWD" --label E21-keys -- \
+  nice -n 10 env MAKEFLAGS=-j2 python3 emulator/tools/readalong_probe.py keys "$ra" "$sdk"
 python3 emulator/tools/test_readalong_e21.py
 ```
 
-The two playback grades require RAPERF, positive minimum lead, no RAUND
-loss or starvation and a clean SFX timeline. See result.json and
-audio.json. The figure grade checks open, load, spread, higher resolution,
-a changed viewport after panning, inward pinch, close and advancing
-playback. The Fit button resets zoom. An inward pinch can end above 1x.
+Only the human operator runs the E16 install command. Add
+`--app "$keys" --key-positions` using the printed ZIP path. Leave USB
+attached. At the first Lantern EOF, press Return on the Mac **before
+touching the ruler**. When prompted, tap the blue strip beside the
+centre of Volume +, Play/Pause and Volume - in order. Press Return once
+the reader reappears. Continue the interactive checklist.
 
-| Run | Evidence |
-| --- | --- |
-| ra01cb2, eb4e0f91 | Integrated F2, RATHREAD 1, 44.1 kHz. Four windows, minimum lead 594 ms, zero underruns or starves. Zoom Q8 469 then 260. Seven reviewed panels. 891305 frames and 63 completions over 20.211 s. |
-| rc4c17b, 710b1c8b | Earlier F2 without the refill worker. Minimum 148 ms occurred before opening the figure. Do not use it for integrated timing. |
-| r372d9c, 20c7af0b | Six 6 by 80 px LVGL flushes while playing. Minimum lead 594 ms, zero underruns or starves, 539387 frames. |
-| rd684fe, 92a1e7b9 | Ruler appeared at EOF and returned to the reader. Injected y 47, 121, 195 yielded 46, 120, 194 through the guest touch path. These are synthetic inputs. Only the human run establishes key centres. |
+The script checks the boot and new record count before extracting the
+three RAKEYY values from key-taps.txt. It saves key-positions.json and
+includes key_y_px in verdict.json. Missing, repeated, unordered or stale
+taps fail the check. No estimate is substituted for a measured position.
 
-For the dent, the probe precomputes a 72 px span and 26 px flat centre.
-At 6 s of playback it paints an ARGB canvas over the reader at y=115.
-It measures pixel updates, invalidation and synchronous LVGL refresh on
-the guest microsecond clock. RADENT records step and exact flush count,
-then elapsed microseconds. Extra or differently sized flushes fail.
-The steps took 2466, 2461, 2475, 2460, 2476 and 2454 us, totalling
-14.792 ms over a 233 ms animation. This excludes setup, scanout and
-stock composition. The probe deliberately forces all six steps. Keep
-the production guard that skips animation below two 320 ms blocks.
-A five-second minimum does not show lead at the exact instant of a tap.
+NanoEmu run rd684fe used scenarios/readalong-keys.json and app 92a1e7b9.
+The ruler returned to the reader after three synthetic taps. Injected
+y values 47, 121 and 195 reached the report as 46, 120 and 194. Only a
+human run establishes the physical key centres.

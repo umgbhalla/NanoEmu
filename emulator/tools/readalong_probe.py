@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build an isolated ARM app with either a key ruler or an LVGL cost probe."""
+"""Build an isolated ARM app with the session 2 key ruler."""
 import argparse
 import os
 from pathlib import Path
@@ -7,24 +7,11 @@ import shutil
 import subprocess
 import tempfile
 
-from readalong import ROOT, TOOLS, prepare_book
+from readalong import ROOT, TOOLS
 
 
-def fixture(repo):
-    work = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix="ra-figures-"))
-    source = repo / "fixture/dist/the-lantern-keeper-figures"
-    book, manifest = prepare_book(source, work, repo)
-    folder = work / "Data/ReadAlong"
-    if manifest["book"]["id"] != source.name:
-        raise ValueError("unexpected figure fixture")
-    shutil.copytree(book, folder / "books" / source.name)
-    (folder / "state").mkdir()
-    (folder / ".autoopen").write_text("0")
-    print(folder.parent)
-
-
-def build(repo, sdk, mode):
-    work = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix=f"ra-{mode}-"))
+def build(repo, sdk):
+    work = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix="ra-keys-"))
     print(work, flush=True)
     app, private = work / "source", work / "sdk-copy"
     # Keep generated SDK objects and all package/build output in this checkout.
@@ -36,16 +23,10 @@ def build(repo, sdk, mode):
     shutil.copy2(sdk / "start", private / "start")
     path = app / "app/readalong.c"
     source = path.read_text()
-    edits = (
-        ("static void measure_display(lv_event_t *e)\n{",
-         (TOOLS / "readalong_dent.h").read_text() + "\nstatic void measure_display(lv_event_t *e)\n{"),
-        ("draw.flushed = 1;", "dent_flush(area);\n        draw.flushed = 1;"),
-        ("    on_frame_work();", "    on_frame_work();\n    dent_frame();"))
-    if mode == "keys":
-        marker = "static void on_frame_work(void)\n{"
-        eof = "    if (a.ended && s_current_book >= 0"
-        edits = ((marker, (TOOLS / "readalong_key_positions.h").read_text() + "\n" + marker),
-                 (eof, "    if (a.ended) key_positions();\n" + eof))
+    marker = "static void on_frame_work(void)\n{"
+    eof = "    if (a.ended && s_current_book >= 0"
+    edits = ((marker, (TOOLS / "readalong_key_positions.h").read_text() + "\n" + marker),
+             (eof, "    if (a.ended) key_positions();\n" + eof))
     for marker, replacement in edits:
         if source.count(marker) != 1:
             raise ValueError(f"unexpected ReadAlong source at {marker}")
@@ -70,13 +51,8 @@ def build(repo, sdk, mode):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["dent", "keys", "fixture"])
+    parser.add_argument("mode", choices=["keys"])
     parser.add_argument("repo", type=Path)
-    parser.add_argument("sdk", type=Path, nargs="?")
+    parser.add_argument("sdk", type=Path)
     args = parser.parse_args()
-    if args.mode == "fixture":
-        fixture(args.repo.resolve())
-    elif args.sdk:
-        build(args.repo.resolve(), args.sdk.resolve(), args.mode)
-    else:
-        parser.error("provide the NanoApps SDK checkout for a probe build")
+    build(args.repo.resolve(), args.sdk.resolve())

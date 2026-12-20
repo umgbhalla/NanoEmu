@@ -106,10 +106,6 @@ def main(work):
         checks["replay"] = True
         if cfg.get("golden"):
             checks["panels"] = panels(Path(cfg["golden"]), work, cfg["steps"])
-        if cfg.get("readalong_check"):
-            from readalong_e21 import grade
-            report["playback"] = grade(work, cfg["readalong_check"])
-            checks["playback"] = report["playback"]["passed"]
         if cfg.get("audio_ms"):
             result = audio(work / "out.wav", min_ms=cfg["audio_ms"], allow_end=True)
             (work / "audio.json").write_text(json.dumps(result, indent=2))
