@@ -2,9 +2,31 @@
 """Compare a fixed replay to reviewed, versioned 240x432 PNGs."""
 import argparse
 import json
+import runpy
+import shutil
+import tempfile
 from pathlib import Path
 from PIL import Image, ImageChops
-from readalong import TOOLS, main, discard_staging
+from readalong import APP, ROOT, TOOLS, main, discard_staging
+
+
+def font_fixture(repo, dest, sample):
+    """Use the packer's own normalized IDs for a temporary text-only override."""
+    package = repo / "fixture/dist/the-lantern-keeper"
+    shutil.copytree(package, dest)
+    manifest = json.loads((dest / "manifest.json").read_text())
+    chapter = manifest["chapters"][0]
+    path, cues = (dest / chapter[k] for k in ("text", "cues"))
+    text = path.read_text().splitlines()
+    make_id = runpy.run_path(str(repo / "host/readalong_pack.py"))["make_text_id"]
+    old = make_id(chapter["id"], text[0])
+    new = make_id(chapter["id"], sample)
+    timing = cues.read_text()
+    if timing.count(old) != 1:
+        raise ValueError("expected one cue for the first sentence")
+    text[0] = sample
+    path.write_text("\n".join(text) + "\n")
+    cues.write_text(timing.replace(old, new))
 
 
 def compare(golden, guest, name, regions):
@@ -63,7 +85,15 @@ if __name__ == "__main__":
     args = p.parse_args()
     opts = [a for key in ("app", "repo", "package") if getattr(args, key)
             for a in ("--" + key, getattr(args, key))]
-    work = args.work or main([str(args.golden / "steps.json"), "--fixed", *opts])
+    with tempfile.TemporaryDirectory(dir=ROOT / "runs") as tmp:
+        sample = args.golden / "sample.txt"
+        if not args.work and sample.is_file():
+            if args.package:
+                p.error("font sample requires the Lantern fixture")
+            fixture = Path(tmp) / "sample"
+            font_fixture(Path(args.repo or APP), fixture, sample.read_text().strip())
+            opts.extend(["--package", str(fixture)])
+        work = args.work or main([str(args.golden / "steps.json"), "--fixed", *opts])
     if not args.work:
         discard_staging(work)
     raise SystemExit(not grade(args.golden, work))

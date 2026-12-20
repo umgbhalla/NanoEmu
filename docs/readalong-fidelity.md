@@ -594,3 +594,23 @@ flat series. A transient dip fails even if the slope is zero.
 Both runs used the mono-capable S5 hooks at ReadAlong b9f90f1. The
 two-hour series matched the first two hours of the full run. Both had
 zero observed playhead drift, underruns and starves.
+
+## E17. Font screenshots
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_ui.py --golden emulator/tools/goldens/fonts --app /path/to/F1.zip
+```
+
+Use the bus for the ARM replay. This profile makes a temporary Lantern
+copy, substitutes sample.txt for the first sentence and updates the cue
+with ReadAlong's own text ID function. The narration is unchanged, so
+use this profile for typography only. The sample covers the 15 non-ASCII
+book code points in the F1 font inventory. The guest must publish
+RAFONT 0x0000003f 0x00008014 (six probes, 128 characters, 20 px line
+height). The two reader panels show the sample on highlighted and plain
+backgrounds. Library and Contents exercise the heading and smaller UI
+fonts in both themes. The profile also checks two paired touch sequences.
+
+Run r659e0d with ARM ZIP 78c5e135 matched eight reviewed screenshots and
+24 regions. The Reader pinch screenshots document sentence selection
+before the F2 viewer. They do not certify figure zoom.
