@@ -56,9 +56,13 @@ if(!legacyDisk){
   // Thumb: load the mailbox address, write r1/r2/r3, submit, read status.
   // All three entry points are word aligned in 39A10023.
   for(const [entry,op] of [[0x85503e0,1],[0x855048c,2],[0x8550694,3]]){
-    const code=[0x4803,0x6041,0x6082,0x60c3,0x2100|op,0x6001,0x6800,0x4770];
+    // Optional timed reads. Poll status 2 until the guest deadline, keeping
+    // IRQs and the voice clock live. Space polls by 255 subs/bne pairs to avoid an MMIO exit each iteration.
+    const code=op===2 && Number(process.env.NANO7_READ_US)>0
+      ? [0x4807,0x6041,0x6082,0x60c3,0x2102,0x6001,0x6801,0x2902,0xd103,0x22ff,0x3a01,0xd1fd,0xe7f8,0x4608,0x4770,0xbf00]
+      : [0x4803,0x6041,0x6082,0x60c3,0x2100|op,0x6001,0x6800,0x4770];
     for(const [i,insn] of code.entries())patched.writeUInt16LE(insn,entry-0x8000000+2*i);
-    patched.writeUInt32LE(0x38a00f00,entry-0x8000000+16);
+    patched.writeUInt32LE(0x38a00f00,entry-0x8000000+2*code.length);
   }
   if(process.env.NANO7_SFX==='1'){
     // 39A10023 only. Borrow the unreachable body of the replaced disk read

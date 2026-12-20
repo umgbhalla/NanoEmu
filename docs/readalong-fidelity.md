@@ -71,3 +71,43 @@ The existing PMU path logged one press/release per key. Power produced
 display off then on in boot.err. The off PNG had all RGB values zero and
 the on PNG showed the reader. Keep NANO7_HOLD_STANDBY unset to let the
 guest continue while dark. Key delivery does not prove app ownership.
+
+## E2. Guest timing and calibration limits
+
+The runner defaults to fixed ICOUNT shift 2 (4 ns per emulated instruction)
+and 250 us per 4096-byte user-volume sector. The latter is an assumed
+16.384 MB/s. Set `--shift 3` to double CPU cost or `--read-us 0` to remove
+the disk charge. With boot.cjs directly, use `ICOUNT=shift=2,sleep=on` and
+`NANO7_READ_US=250`. The disk stub polls in guest time with interrupts
+available. Reads are synchronous and do not reproduce NAND caching or
+contention. LVGL runs on the guest CPU. ICOUNT accounts for its instructions,
+not cache misses. Input is ordered and guest-clock paced but host QMP
+delivery can overshoot deadlines. This is not bit-exact input replay.
+
+Compare playing positions for the same app generation:
+
+```sh
+python3 emulator/tools/readalong_compare.py \
+  ../ipod-readalong/evidence/device/trace-20261220-launch-audio.txt runs/ra/baseline.txt
+```
+
+| First 20 playing RAPOS records | Device | Shift 2 baseline |
+| --- | ---: | ---: |
+| RAHWPOS block (frames) | 7056 | 7056 |
+| Median step (ms) | 960 | 960 |
+| Maximum step (ms) | 1280 | 1280 |
+| Position span (ms) | 18880 | 19520 |
+
+This comparison used the original padding behavior, before adding the
+disk delay. The emulator span was 3.39% longer. The device used a different
+book. RAPOS is sampled about once per second and quantized by the app.
+The trace has no independent draw, read or CPU timings. It bounds playhead
+behavior only. Shift and throughput remain provisional until matched
+device RAPERF/RASEG measurements are available. The timed smoke run logged
+2654750 us charged for 10619 user-volume sectors in boot.err.
+
+A separate full Lantern A/B run with shift 2 produced 153 completions each.
+The original duration logic added four 160 ms tails (49332.245 ms total).
+The zero-tail build played 2147328 frames (48692.245 ms). After removing
+the marked padding, all 8589312 PCM bytes matched. The count of initial
+tails depends on when the app's overrun fallback triggers.

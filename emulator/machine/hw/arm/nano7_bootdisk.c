@@ -10,6 +10,8 @@
 #include "qemu/units.h"
 #include "exec/address-spaces.h"
 #include "nano7_bootdisk.h"
+#include "nano7_clock.h"
+#include "qemu/cutils.h"
 
 #define SECTOR_BYTES 4096
 #define MAX_SECTORS_PER_IO 512
@@ -23,7 +25,9 @@ typedef struct Nano7BootDisk {
     bool trace;
     uint32_t sectors;
     uint32_t lba, count, addr, status;
-    uint64_t reads, writes, bytes;
+    uint64_t reads, writes, bytes, charged_us;
+    unsigned read_us;
+    int64_t ready_ns;
 } Nano7BootDisk;
 
 static Nano7BootDisk *bootdisk_singleton;
@@ -34,6 +38,10 @@ static void bootdisk_report(void)
 
     fprintf(stderr, "[nano7-bootdisk] reads=%" PRIu64 " writes=%" PRIu64
             " bytes=%" PRIu64 "\n", s->reads, s->writes, s->bytes);
+    if (s->read_us) {
+        fprintf(stderr, "[nano7-bootdisk] %u us/sector, %" PRIu64
+                " us charged to reads\n", s->read_us, s->charged_us);
+    }
     close(s->fd);
 }
 
@@ -80,6 +88,12 @@ static uint32_t bootdisk_command(Nano7BootDisk *s, uint32_t command)
             return 1;
         }
         s->reads++;
+        /* Charge the assisted FAT volume only, not firmware staging. */
+        if (s->read_us && s->lba >= 0xc07f) {
+            uint64_t cost = (uint64_t)s->count * s->read_us;
+            s->ready_ns = nano7_now_ns() + cost * 1000;
+            s->charged_us += cost;
+        }
     } else {
         if (address_space_read(&address_space_memory, addr,
                                MEMTXATTRS_UNSPECIFIED, page, bytes) != MEMTX_OK) {
@@ -99,6 +113,9 @@ static uint64_t bootdisk_read(void *opaque, hwaddr off, unsigned size)
 {
     Nano7BootDisk *s = opaque;
 
+    if (off == 0 && s->ready_ns && nano7_now_ns() < s->ready_ns) {
+        return 2;
+    }
     return off == 0 ? s->status : 0;
 }
 
@@ -108,7 +125,10 @@ static void bootdisk_write(void *opaque, hwaddr off, uint64_t value,
     Nano7BootDisk *s = opaque;
 
     switch (off) {
-    case 0: s->status = bootdisk_command(s, value); break;
+    case 0:
+        s->ready_ns = 0;
+        s->status = bootdisk_command(s, value);
+        break;
     case 4: s->lba = value; break;
     case 8: s->count = value; break;
     case 12: s->addr = value; break;
@@ -128,6 +148,12 @@ void nano7_bootdisk_attach(MemoryRegion *parent, const char *image)
     Nano7BootDisk *s = g_new0(Nano7BootDisk, 1);
     struct stat st;
 
+    const char *delay = getenv("NANO7_READ_US");
+    if (delay && (qemu_strtoui(delay, NULL, 10, &s->read_us) ||
+                  s->read_us > 100000)) {
+        error_report("NANO7_READ_US must be 0..100000 per 4 KiB");
+        exit(EXIT_FAILURE);
+    }
     s->fd = open(image, O_RDWR | O_CLOEXEC);
     if (s->fd < 0 || fstat(s->fd, &st) < 0 || !S_ISREG(st.st_mode) ||
         st.st_size <= 0 || st.st_size % SECTOR_BYTES ||
