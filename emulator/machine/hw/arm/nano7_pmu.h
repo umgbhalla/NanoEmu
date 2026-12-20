@@ -19,6 +19,7 @@ enum { NANO7_BTN_HOME, NANO7_BTN_POWER, NANO7_BTN_PLAY, NANO7_BTN_VOLUP,
 /* rtc: "snapshot" / NULL = the OS's cached time of day at T0, "host" =
  * host clock, else Unix seconds (UTC) at start */
 void nano7_pmu_attach(Nano7I2CBus *bus, const char *script, const char *rtc);
+bool nano7_pmu_replay_battery(unsigned mv);
 void nano7_pmu_button(int btn, bool pressed);
 /* a key event (QKeyCode) from the front-end; true if it is a button key */
 bool nano7_pmu_key(int qcode, bool down);

@@ -445,3 +445,29 @@ reader switched to chapter 2 with RACHPRE, RACHRDY, RACHHIT and continuous
 PCM. The Contents storm sought to all eight expected chapter times and
 the playhead then advanced from 25954 to 29183 ms. scale.json records
 the checks. Deliberate seeks are excluded from the continuity interval.
+
+## E15. Volume and battery events
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_events.py --app ../ipod-readalong-codex/build/merged0.zip
+```
+
+Rebuild first and submit via the bus. In --fixed JSON, use
+`["key","volume-up"]` or `["key","volume-down"]` for the active-low
+volume GPIOs. `["battery",3620]` disconnects modeled external power and
+sets the channel 4 ADC input to 3620 mV. Supported values are 3450..4200.
+`["battery",0]` restores external power and the full battery. The override
+supersedes any drain ramp. The OS chooses when to poll the ADC.
+
+Run rc4ccbc passed all four checks. Both GPIOs changed on press and
+release, and RetailOS sampled 3620 mV five times beginning at guest
+40.371 s. The playhead advanced through the transition without a gap.
+The panel capture showed the playing reader. No warning or audible
+gain change is inferred from ADC and GPIO observations.
+
+ReadAlong docs/research/U2.md distinguishes the stock MediaPlayer session,
+Lightning accessory logic and the separate SFX voice. This kit lacks a
+verified analog jack detect signal, a playing Music queue and concurrent
+mixer routing. Unplug, competing Music, system volume gain and ducking
+remain human listening tests. Home would exit the app. Neither Home nor
+a second SFX descriptor is a substitute for starting Music mid-play.

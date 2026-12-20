@@ -77,6 +77,11 @@ static void dispatch(void *opaque)
         qemu_input_event_sync();
     } else if (!strcmp(op, "key") && a < NANO7_BTN_COUNT) {
         nano7_pmu_button(a, b != 0);
+    } else if (!strcmp(op, "battery")) {
+        if (!nano7_pmu_replay_battery(a)) {
+            fail_replay("invalid battery voltage");
+            return;
+        }
     } else if (!strcmp(op, "trace")) {
         if (!save_ring(a)) {
             fail_replay("no resident trace");

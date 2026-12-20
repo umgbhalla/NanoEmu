@@ -200,6 +200,8 @@ def validate(steps):
         elif op == "key":
             ok = (len(a) in (1, 2) and isinstance(a[0], str) and
                   (len(a) == 1 or (number(a[1]) and a[0] not in ("sleep", "wake"))))
+        elif op == "battery":
+            ok = len(a) == 1 and number(a[0]) and (a[0] == 0 or 3450 <= a[0] <= 4200)
         elif op == "wait":
             ok = len(a) == 1 and number(a[0])
         else:
@@ -227,6 +229,8 @@ def main(argv=None):
         parser.error("invalid read cost or timeout")
     steps = json.loads(args.scenario.read_text())
     validate(steps)
+    if not args.fixed and any(s[0] == "battery" for s in steps):
+        parser.error("battery requires --fixed")
     work = Path(tempfile.mkdtemp(prefix="ra-", dir=ROOT / "runs"))
     print("Run", work, flush=True)
     stage(args, work)

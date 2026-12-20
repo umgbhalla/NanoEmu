@@ -112,6 +112,7 @@ typedef struct Nano7PmuState {
     bool rtc_from_snapshot;     /* rtc_base still to be set from the cache */
     bool rtc_host_local;        /* host local time instead of guest time */
     int64_t drain_ns, drain_t0; /* NANO7_BATTERY_DRAIN: span, start (guest) */
+    unsigned replay_mv;        /* fixed replay only, zero = external power */
     PmuEvent script[PMU_SCRIPT_MAX];
     unsigned nscript, next;
     QEMUTimer *script_timer;
@@ -160,6 +161,19 @@ static void pmu_start(void *opaque, bool rx)
     }
 }
 
+bool nano7_pmu_replay_battery(unsigned mv)
+{
+    Nano7PmuState *s = pmu_singleton;
+
+    if (!s || (mv && (mv < 3450 || mv > 4200))) {
+        return false;
+    }
+    s->drain_ns = 0;
+    s->replay_mv = mv;
+    s->regs[0x05] = mv ? 0 : 0x48;
+    return true;
+}
+
 /* ADC start: latch the channel, complete at once (bit4 reads clear) */
 static void pmu_adc(Nano7PmuState *s, uint8_t v)
 {
@@ -169,7 +183,11 @@ static void pmu_adc(Nano7PmuState *s, uint8_t v)
     if ((v & 0x10) && (v & 0xf) == 4) {
         int mv = PMU_BATT_MV;
 
-        if (s->drain_ns) {              /* --battery-drain */
+        if (s->replay_mv) {
+            mv = s->replay_mv;
+            fprintf(stderr, "[nano7-pmu] battery ADC %d mV at %" PRId64 " us\n",
+                    mv, nano7_now_ns() / 1000);
+        } else if (s->drain_ns) {       /* --battery-drain */
             double f = MIN((double)(nano7_now_ns() - s->drain_t0) /
                            s->drain_ns, 1.0);
 

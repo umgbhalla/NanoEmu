@@ -17,6 +17,8 @@ def schedule(steps):
     for index, (op, *a) in enumerate(steps):
         if op == "wait":
             us += a[0] * 1000
+        elif op == "battery":
+            emit("battery", a[0])
         elif op == "key":
             name = a[0]
             hold = a[1] if len(a) == 2 else 200

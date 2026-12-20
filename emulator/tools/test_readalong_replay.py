@@ -2,6 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
+from readalong import validate
 from readalong_calibrate import fit
 from readalong_perf import compare, costs
 from readalong_replay import schedule
@@ -17,6 +18,16 @@ class Replay(unittest.TestCase):
         self.assertEqual(plan[-3], (155000, "pair", 5, 5, 25, 25, 0))
         self.assertEqual(plan[-1][1], "finish")
         self.assertEqual(sorted(plan, key=lambda r: r[0]), plan)
+
+    def test_battery(self):
+        steps = [["battery", 3620], ["wait", 2000], ["battery", 0]]
+        validate(steps)
+        rows = schedule(steps)
+        self.assertEqual(rows[:2], [(0, "battery", 3620, 0, 0, 0, 0),
+                                    (2000000, "battery", 0, 0, 0, 0, 0)])
+        for mv in (1, 3449, 4201, False, "low"):
+            with self.assertRaises(ValueError):
+                validate([["battery", mv]])
 
     def test_costs(self):
         self.assertEqual(costs(2, 250)["fat_us_per_KiB"], 62.5)
