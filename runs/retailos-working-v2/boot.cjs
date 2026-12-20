@@ -28,6 +28,23 @@ if(cap.readUInt32LE(0x4a9c5c)!==cap.readUInt32LE(0x1836900))throw Error('clock l
 patched.writeUInt16LE(0x4800|((0x4a9c5c-0x4a9ae4)/4),0x4a9ae2);
 // NanoApps hb_silver_uitask.h and silver_resident.c, stock Thumb targets.
 for(const [slot,target] of [[0x7cba1c,0x085b49ad],[0x7cbb64,0x081c4505],[0x7cbb6c,0x082ae8dd],[0x7ab8a4,0x081e0a03]])patched.writeUInt32LE(target,slot);
+// The emulator kit has a relocatable NanoApps bootstrap. Install only
+// for a private scenario run, after restoring stock UI handlers above.
+if(process.env.NANO7_CI_BOOTSTRAP==='1'){
+  const folder=path.join(__dirname,'nanoapps-bootstrap');
+  const meta=JSON.parse(fs.readFileSync(path.join(folder,'meta.json'),'utf8'));
+  const data=fs.readFileSync(path.join(folder,'disk_bootstrap.relocated.bin'));
+  const offset=meta.base-0x08000000;
+  if(!Number.isInteger(offset)||offset<0||offset+data.length>patched.length)
+    throw Error('Invalid NanoApps bootstrap placement');
+  data.copy(patched,offset);
+  for(const [slot,key] of [[0x7cbb6c,'wait_action'],[0x7cbb64,'wait_raw'],[0x7ab8a4,'wait_template']]){
+    const handler=meta[key];
+    if(!Number.isInteger(handler)||handler<0||handler>=data.length)
+      throw Error('Invalid NanoApps bootstrap handler');
+    patched.writeUInt32LE((meta.base+handler)|1,slot);
+  }
+}
 // The captured NanoApps resident replaced the Home triple-click entry with
 // an absolute branch into its private heap code. Restore the stock routing
 // to Accessibility before starting a fresh heap. The stock tail is intact.

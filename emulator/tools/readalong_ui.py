@@ -55,9 +55,10 @@ def compare(golden, guest, name, regions):
     return result
 
 
-def grade(golden, work):
+def grade(golden, work, steps=None):
     guest = next(work.glob("nano7-run-*"))
-    steps = json.loads((golden / "steps.json").read_text())
+    if steps is None:
+        steps = json.loads((golden / "steps.json").read_text())
     regions = json.loads((golden / "regions.json").read_text())
     names = [s[1] for s in steps if s[0] == "shot"]
     if not names or len(set(names)) != len(names):

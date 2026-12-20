@@ -38,14 +38,18 @@ def prepare_book(package, work, repo, segment_frames=1280):
     return package, manifest
 
 
-def stage(args, work):
-    bootstrap = args.repo / "emulator-bootstrap"
+def stage_bootstrap(kit, work):
     for name in ("fixture.json", "reset.txt"):
-        shutil.copyfile(args.kit / name, work / name)
+        shutil.copyfile(kit / name, work / name)
     blob = work / "nanoapps-bootstrap"
     blob.mkdir()
     for name in ("meta.json", "disk_bootstrap.relocated.bin"):
-        shutil.copyfile(args.kit / "nanoapps-bootstrap" / name, blob / name)
+        shutil.copyfile(kit / "nanoapps-bootstrap" / name, blob / name)
+
+
+def stage(args, work):
+    stage_bootstrap(args.kit, work)
+    bootstrap = args.repo / "emulator-bootstrap"
     subprocess.run(["python3", bootstrap / "patch_boot.py", "--kit-boot",
                     ROOT / "runs/retailos-working-v2/boot.cjs", "--out", work / "boot.cjs"], check=True)
     package = args.package or args.repo / "fixture/dist/the-lantern-keeper"
@@ -100,6 +104,9 @@ def _launch(args, work, steps):
                 "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS",
                 "NANO7_READ_FAULT", "NANO7_FAULT_SEGMENT"):
         env.pop(key, None)
+    env.pop("NANO7_CI_BOOTSTRAP", None)
+    if getattr(args, "ci_bootstrap", False):
+        env["NANO7_CI_BOOTSTRAP"] = "1"
     env.pop("NANO7_BOOK_BASE", None)
     if getattr(args, "book_base", None):
         env["NANO7_BOOK_BASE"] = str(args.book_base)

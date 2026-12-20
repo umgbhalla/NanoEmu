@@ -1,6 +1,6 @@
 # NanoEmu handoff for ReadAlong
 
-Checkpoint on 2026-12-21 before the session-1 calibration repair. The
+Checkpoint on 2026-12-21, updated after the session 1 repair. The
 emulator can catch block ordering, stalls and UI regressions. The first
 device session exposed timing errors. Start with the two saved traces
 under runs/ra-session-y4u6x7h1. Never access the physical iPod as an agent.
@@ -12,8 +12,8 @@ records the session 2 gestures separately. Thirteen mocked tests passed.
 E13 r48dc97, runs/ra-calibrate-qmntohyy/result.json, passed both loop and
 underrun gates. Maximum loops were 127/130 ms and 101/117 ms (guest/device).
 Interactive peak read was 5.9/10.7 ms. See readalong-fidelity.md E13 for
-the two-trace command, limitations and cost refinements. E20 nano-ci was
-requested in bus message 1043.
+the two-trace command, limitations and cost refinements. E20 [nano-ci](nano-ci.md)
+passed Calculator and calibrated ReadAlong in r7c4474 and r18d261.
 
 ## Intent and goal
 
@@ -26,8 +26,7 @@ distinct.
 
 ## State of play
 
-Verified branch codex/readalong-fidelity at a48de97, clean before this
-handoff. Claude fast-forwards retailos-stable. Do not edit the other
+The initial checkpoint was a48de97 on codex/readalong-fidelity. Claude fast-forwards retailos-stable. Do not edit the other
 worktrees. The following evidence is local unless explicitly marked device.
 
 | Goal | Implementation and evidence | Commit |
@@ -44,11 +43,11 @@ worktrees. The following evidence is local unless explicitly marked device.
 | E10 | ReadAlong tools/gate submits one nice job. RC1 03b6c3ec passed 10/10 in 73.01 s, r744628, 2147328 frames. | fc20e07, 9607300 |
 | E11 | Regional RGB thresholds and changed-pixel budgets. F4 light/dark Library, Reader and Contents, eight panels, 24 regions. | a96e359, 93f1519 |
 | E12 | Native app, minimp3, chapter loader, S5 voice and first-fit heap. Two virtual hours within seconds. | b2657fb |
-| E13 | Baseline, fit, second guest. Emulator self-control passed. Device session 1 failed, reported average loop +100%, max loop -38%, max read +79%. | 9607300 |
+| E13 | Session 1 initially failed (+100%, -38%, +79%). Two matched replays now pass E8. Check the remaining read errors above. | 4eb93f0 |
 | E14 | FAT clonefile cache, 694 distinct segments. Warm clone imports none. Eight out-of-order seeks recovered. | 3b865b0 |
 | E15 | Volume GPIO edges and five 3620 mV ADC samples. Jack detection, Music coexistence and ducking are hardware-only. | cde7b95 |
-| E16 | Operator kit, backups and two live captures. Two pinned resident hashes, AppleDouble handling, Spotlight eject retry. Ten mocked tests. Session 1 remount needs polling. | ee38969 through a48de97 |
-| E17 | F1 RAFONT 0x3f / 0x8014, 15 extended glyphs, eight panels and 24 regions passed r659e0d. F2 viewer and zoom await Claude's fixture. | c1c35b7 |
+| E16 | Operator kit, backups and two live captures. Two pinned resident hashes, AppleDouble handling, Spotlight eject retry. Thirteen mocked tests, verified remount polling and session 2 checklist. | ee38969 through 6e34d4e |
+| E17 | F1 RAFONT 0x3f / 0x8014, 15 extended glyphs, eight panels and 24 regions passed r659e0d. F2 fixed replay rddbd60 matched seven panels and 21 regions including both pinch directions. | c1c35b7, 718f8d7 |
 | E18 | Join at 25860 ms, frame 1140426. 1185408 exact frames, zero gap on mono1 and seek1. One-bit mutation caught. | 5f47265 |
 | E19 | Native full book 23187696 ms, 694 segments, 14 crossings in 6.525 s. 4639 samples, largest free 3411744, slope 0 B/h. Two-hour prefix identical. | 6c6b4d5 |
 
@@ -99,13 +98,17 @@ python3 emulator/tools/readalong_perf.py --compare runs/ra-session-y4u6x7h1/lant
 
 ## Next steps and open questions
 
-1. Read the latest bus messages. Inspect both saved session traces, the
-   session ZIP digest and the actual failed calibration reports. Separate
-   sleep cadence, CPU work and storage cost. Regrade each candidate with
-   measured error. Does a second workload confirm the fit?
-2. Poll for a verified remount with a timeout, preserving exact UUID and
-   resident checks. Update session 2 for gestures and stock Now Playing.
-3. When F2 lands, review real viewer images and zoom changes. The two
-   pre-viewer pinches can select the same sentence and do not prove zoom.
-4. Stage only owned files, commit small, post verified SHAs and limits to
-   Claude on the rooted bus. Leave the listener armed.
+1. Keep the session 1 pair as training evidence. On a new capture, use
+   the matching app ZIP and check each diagnostic. Watch peak interactive
+   reads, total segment time and any prefetch fallback. An added 4650 us
+   file-open cost caused an unwanted sync fallback (r457b7e). A 3100 us
+   trial missed one timing window (rc224a9). Neither was retained.
+2. Session 2 still requires a human. Verify the actual remount, Library
+   with narration, Contents, Settings, clicks and no stock Now Playing.
+   Never use the operator install path from an agent.
+3. Run the F2 figure checks against a matching fixture and build. Review
+   changed pixels before updating any references. Never publish the
+   private book or real-device session backups.
+4. Use the rooted bus for slot ownership, test evidence and verified
+   SHAs. Keep the listener armed. Use --me codex-2 if a shared process
+   causes an identity collision with codex-platform.

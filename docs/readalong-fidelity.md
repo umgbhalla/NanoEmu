@@ -688,3 +688,9 @@ must advance beyond 16 s after Back. The fixed replay rb580d6 delivered
 both pairs and 883499 WAV frames in 20.034 s with no SFX issues.
 Independent boot rddbd60 matched all 21 regions and emitted the same
 883499 frames without a reported SFX issue.
+
+## E20. General NanoApp gate
+
+See [nano-ci](nano-ci.md) for the one-command ZIP runner. Calculator
+r7c4474 matched its reviewed panel. ReadAlong r18d261 used the session 1
+cost table and passed trace and SFX checks.

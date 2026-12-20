@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Test one NanoApp ZIP on a disposable RetailOS guest."""
+import argparse
+import json
+import re
+from pathlib import Path
+
+from readalong import KIT, ROOT, validate
+from readalong_job import submit
+from readalong_replay import schedule
+from readalong_nano_ci import timing
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("app", type=Path)
+parser.add_argument("scenario", type=Path, help="JSON actions after app launch")
+parser.add_argument("--kit", type=Path, default=KIT)
+parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
+parser.add_argument("--data", type=Path, help="overlay on the private Data directory")
+parser.add_argument("--golden", type=Path, help="reviewed panel PNGs and regions.json")
+parser.add_argument("--audio-ms", type=int, help="require uninterrupted SFX for at least this long")
+parser.add_argument("--calibration", help="session-1 or a readalong-calibrate result.json")
+parser.add_argument("--timeout", type=int, default=180)
+args = parser.parse_args()
+try:
+    steps = json.loads(args.scenario.read_text())
+    validate(steps)
+    schedule(steps)
+    names = [row[1] for row in steps if row[0] == "shot"]
+    if len(set(names)) != len(names) or (args.golden and not names):
+        parser.error("use distinct shot names and at least one shot with --golden")
+    if not args.app.is_file() or not args.qemu.is_file():
+        parser.error("missing app ZIP or QEMU executable")
+    if args.timeout <= 0 or (args.audio_ms is not None and args.audio_ms <= 0):
+        parser.error("durations must be positive")
+    model = timing(args.calibration)
+except (ValueError, OSError, KeyError, re.error) as exc:
+    parser.error(str(exc))
+request = {k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(args).items()}
+request.update(steps=steps, model=model)
+raise SystemExit(submit("nano_ci", request, timeout=args.timeout + 90))
