@@ -98,8 +98,9 @@ python3 emulator/tools/readalong_compare.py \
 | Maximum step (ms) | 1280 | 1280 |
 | Position span (ms) | 18880 | 19520 |
 
-This comparison used the original padding behavior, before adding the
-disk delay. The emulator span was 3.39% longer. The device used a different
+The original app's padding behavior produced the same summary both
+before the disk delay and with 250 us/sector plus the LVGL clock fix.
+The emulator span was 3.39% longer. The device used a different
 book. RAPOS is sampled about once per second and quantized by the app.
 The trace has no independent draw, read or CPU timings. It bounds playhead
 behavior only. Shift and throughput remain provisional until matched

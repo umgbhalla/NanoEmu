@@ -74,10 +74,13 @@ def launch(args, work, steps):
             print("Guest directory", run, flush=True)
             result = subprocess.run(["node", TOOLS / "readalong.cjs", run],
                                     input=json.dumps(steps), text=True, timeout=args.timeout)
+            # The driver issued QMP quit. Let Node flush logs and observe
+            # the guest exit before sending any fallback termination signal.
+            proc.wait(timeout=15)
         finally:
             if proc.poll() is None:
                 proc.terminate()
-            proc.wait(timeout=15)
+                proc.wait(timeout=15)
     ring = run / "trace-ring.bin"
     if ring.exists():
         # The stock resident only exports the previous boot. Mirror this run
