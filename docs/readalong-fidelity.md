@@ -397,3 +397,27 @@ and allowed number of pixels above that delta. Every pixel must be covered.
 A failed region produces a 4x difference image and a nonzero exit. See
 pixels.json for counts. Review new renders before copying them from the
 guest directory. The test never updates expectations automatically.
+
+## E12. Two-hour engine soak
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_soak.py
+```
+
+Submit via the bus. The native target compiles the sibling ReadAlong
+checkout's ra_audio, ra_audio_out, minimp3, chapter loader and core with
+its S5 simulated voice and file hooks. It streams the private Thinking
+in Systems segments in order. The virtual clock charges 712 us per decoded
+frame, 250 us per 4 KiB, 250 us per read and 2500 us per open. It advances
+through 20 ms worker sleeps and the 32-bit microsecond wrap. The two views
+load text and cues 20 seconds ahead. The driver checks chapter readiness,
+chain continuity, mixer time against consumed frames, and the app's reported
+position. It samples a first-fit 4 MiB arena every five seconds in samples.csv
+and requires full recovery after the final voice releases its buffer.
+
+Run rb0ff55 took 2.48 wall seconds including compilation. Across 7200019 ms,
+1441 samples showed 3411744 bytes largest free, zero playhead drift, zero
+underruns or starves, seven chapter crossings and 215 segment prefetches.
+This is native engine coverage. It omits LVGL pagination, OS scheduling,
+the RetailOS allocator and other apps. It cannot establish device G7.
+Use the ARM scenario for actual rendering and the hardware trace for G7.
