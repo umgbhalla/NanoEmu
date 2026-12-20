@@ -253,8 +253,8 @@ loop, tick, read and cumulative underrun differences. With S3 monitoring,
 no RAUND means zero reported underruns. Device zero must match exactly.
 Exit 0 requires worst and average loop times and underruns within 20%.
 Exit 1 indicates a miss. Exit 2 indicates insufficient or unmatched
-evidence. The launch-only device trace lacks both S3 markers. The
-20% hardware prediction target remains unverified.
+evidence. The launch-only device trace lacks both S3 markers. See E13 for paired
+session 1 results. Independent device validation remains open.
 
 ## E9. Fault scenarios
 
@@ -354,22 +354,69 @@ python3 "$ra/tools/live_trace.py" "$sdk" > "$capture/trace.txt" &&
 Replace merged0.zip with the exact installed ZIP. With the matching
 dist/ReadAlong.zip in ipod-readalong, simply run
 `emulator/tools/readalong-calibrate DEVICE_TRACE`. The calibrator only
-reads saved text and launches two serial guests via the bus. It requires
+reads saved text and launches serial guests via the bus. It requires
 RAEND, at least three RAPERF windows and RASEG timing. A truncated ring,
 different window count or different segment sequence cannot be paired.
 Check the ZIP digest, start position and package before comparing.
 
-The first guest uses shift 2 and 250 us per sector. The median RAPERF
-maximum tick ratio scales the CPU cost to the nearest ICOUNT shift (0..5).
-The median ratio of matching nonzero RASEG total durations scales the
-sector cost (1..100000 us). These are effective costs. Scheduling and
-filesystem overhead contribute to both measurements. The CPU scale also
-sets the estimated decode and flush costs. The second guest actually runs
-those settings. The command prints the fitted table, both comparisons and
-a runs/ra-calibrate-* directory with result.json. Use its model.shift and
-model.read_us as --shift and --read-us on subsequent --fixed runs. Exit 0
-meets E8 on this capture, 1 misses the target, and insufficient data exits
-nonzero. Check a separate capture before claiming predictive accuracy.
+The first guest uses shift 2 and 250 us per sector. When the median loop
+is 38..44 ms there and 18..23 ms on the device, the fitter selects the
+session 1 profile. The RetailOS refill task sleeps for 20 ms. The old
+500 Hz scheduler took about 40 ms to do that. The profile runs timer B
+at 6 MHz (1 ms per 6000 counts), leaving the microsecond and SFX clocks
+on guest time. A fractional multiplier scales instruction time between
+ICOUNT shifts. A timed FOBJ_READ trampoline charges each OS read, even on
+cache hits. Media transfers still pay per 4096-byte sector. These are
+effective costs for this assisted boot. They do not measure a crystal
+frequency, NAND latency or physical CPU clock.
+
+For other cadences the previous fit still uses median maximum tick and
+segment-duration ratios. Each prediction boots a fresh guest. Failed
+prefetch, missing EOF or a different sequence invalidates a Lantern pair.
+Exit 0 requires both loop measures and cumulative underruns within 20%
+on each workload. Check every diagnostic in result.json too. An observed
+zero requires an exact match. Exit 1 indicates a miss. Incomplete or
+unmatched evidence fails the command.
+
+To reproduce the two-workload fit on the private session 1 evidence, run
+
+```sh
+D=runs/ra-session-y4u6x7h1
+emulator/tools/readalong-calibrate "$D/lantern.txt" --app "$D/ReadAlong.zip" \
+  --interactive "$D/interactive.txt"
+python3 emulator/tools/readalong_perf.py --session-1
+python3 emulator/tools/test_readalong_replay.py
+```
+
+Use --book to override the local Thinking in Systems package. This
+interactive plan is specific to session 1. It restores 19 s, crosses to
+chapter 2 and seeks to 19, 80, 76 and 76 s. It uses taps for the last
+four Play/Pause toggles. It checks all six pause positions within 2 s,
+five RAPERF windows and both completed prefetch IDs. Only the guest's
+initial synchronous open falls outside the captured device ring. This
+reconstructs the workload approximately. It cannot verify physical key
+routing. Run --refine 1..4 to try additional cost adjustments on fresh
+guests. The search favors passing both E8 gates and then the smallest
+worst relative error. The command saves trials and the winning settings
+under runs/ra-calibrate-*/result.json. Allow one boot per workload per
+trial, plus one baseline. Use --session-1 with readalong.py to apply
+the checked-in table. Allow 10500 ms after the second launcher tap
+instead of 6500 ms when scheduling the first swipe.
+
+Session 1 training run r48dc97 (app 03b6c3ec, build r07eb5f) used
+5.9 ns/instruction, 390 us/sector and 1150 us/file read. The raw report
+is runs/ra-calibrate-qmntohyy/result.json. Both E8 gates passed.
+The read model still understated the interactive peak by 44.9% and
+the Lantern segment total by 20.5%. This is calibration evidence only.
+
+| Measurement | Lantern device | Lantern guest | Interactive device | Interactive guest |
+| --- | ---: | ---: | ---: | ---: |
+| Average loop ms | 20.44 | 20.44 | 20.8 | 20.6 |
+| Maximum loop ms | 130 | 127 | 117 | 101 |
+| Maximum tick ms | 14.2 | 14.9 | 16.5 | 14.8 |
+| Total segment ms | 78 | 62 | 133 | 127 |
+| Slowest read ms | 28.1 | 26.2 | 10.7 | 5.9 |
+| Reported underruns | 0 | 0 | 0 | 0 |
 
 To install the ReadAlong gate wrapper from that project's root, run
 `install -m 755 /Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-integration/gate tools/gate`.

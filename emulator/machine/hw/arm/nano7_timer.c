@@ -48,6 +48,7 @@ typedef struct Nano7TimerChan {
     int64_t start_ns;       /* start of the current period */
     QEMUTimer *timer;
     uint64_t expiries;
+    uint64_t hz;
 } Nano7TimerChan;
 
 struct Nano7TimerState {
@@ -105,7 +106,7 @@ static int tmr_tstat_shift(int n)
 static int64_t tmr_period_ns(Nano7TimerChan *c)
 {
     uint64_t ticks = (uint64_t)MAX(c->data0, 1) * ((uint64_t)c->pre + 1);
-    int64_t ns = muldiv64(ticks, NANOSECONDS_PER_SECOND, TMR_HZ);
+    int64_t ns = muldiv64(ticks, NANOSECONDS_PER_SECOND, c->hz);
 
     return MAX(ns, TMR_MIN_NS);
 }
@@ -187,7 +188,7 @@ static uint64_t tmr_read(void *opaque, hwaddr offset, unsigned size)
             if (c->cmd & 1) {
                 int64_t el = nano7_now_ns() -
                              c->start_ns;
-                return muldiv64(MAX(el, 0), TMR_HZ,
+                return muldiv64(MAX(el, 0), c->hz,
                                 NANOSECONDS_PER_SECOND * (c->pre + 1));
             }
             return 0;
@@ -314,6 +315,10 @@ void nano7_timer_attach(MemoryRegion *parent, hwaddr base, qemu_irq irq,
     for (n = 0; n < TMR_NCH; n++) {
         s->ch[n].s = s;
         s->ch[n].n = n;
+        /* Channel B drives the OS scheduler independently of the free
+         * running microsecond counter. All other channels retain 3 MHz. */
+        s->ch[n].hz = (n == 1 && getenv("NANO7_REPLAY") &&
+                       getenv("NANO7_SCHED_1MS")) ? 2 * TMR_HZ : TMR_HZ;
         s->ch[n].timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tmr_expire,
                                       &s->ch[n]);
         nano7_clock_track(s->ch[n].timer, true);

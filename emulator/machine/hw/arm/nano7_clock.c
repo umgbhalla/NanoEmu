@@ -26,6 +26,8 @@
  */
 #include "qemu/osdep.h"
 #include "nano7_clock.h"
+#include "qemu/cutils.h"
+#include "qemu/error-report.h"
 #include "qemu/timer.h"
 #include "migration/vmstate.h"
 
@@ -43,6 +45,9 @@ typedef struct Nano7Clock {
 } Nano7Clock;
 
 static Nano7Clock clk = { .speed = 1 };
+/* Fixed ICOUNT has only power-of-two shifts. Interpolate between them
+ * for headless replay without using host time or changing the audio rate. */
+static unsigned replay_scale = 1000;
 
 typedef struct ClkTimer {
     QEMUTimer *t;
@@ -110,6 +115,13 @@ static void clock_register(void)
     static bool done;
 
     if (!done) {
+        const char *scale = getenv("NANO7_CPU_PERMILLE");
+        if (getenv("NANO7_REPLAY") && scale &&
+            (qemu_strtoui(scale, NULL, 10, &replay_scale) ||
+             replay_scale < 1000 || replay_scale > 2000)) {
+            error_report("NANO7_CPU_PERMILLE must be 1000..2000");
+            exit(EXIT_FAILURE);
+        }
         done = true;
         vmstate_register_any(NULL, &vmstate_clock, &clk);
     }
@@ -118,17 +130,31 @@ static void clock_register(void)
 int64_t nano7_now_ns(void)
 {
     int64_t v = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t elapsed = (v - clk.anchor_virt) * clk.speed;
 
-    return clk.anchor_guest + (v - clk.anchor_virt) * clk.speed;
+    if (replay_scale != 1000) {
+        elapsed = (elapsed / 1000) * replay_scale +
+                  (elapsed % 1000) * replay_scale / 1000;
+    }
+    return clk.anchor_guest + elapsed;
 }
 
 int64_t nano7_deadline(int64_t guest_ns)
 {
+    int64_t delta = guest_ns - clk.anchor_guest;
+
     clock_register();
     if (!clk.speed) {
         return INT64_MAX / 2;   /* frozen: re-armed by the next change */
     }
-    return clk.anchor_virt + (guest_ns - clk.anchor_guest) / clk.speed;
+    if (replay_scale != 1000 && delta > 0) {
+        int64_t rate = (int64_t)clk.speed * replay_scale;
+
+        /* Round up so a timer never fires before its guest deadline. */
+        return clk.anchor_virt + delta / rate * 1000 +
+               (delta % rate * 1000 + rate - 1) / rate;
+    }
+    return clk.anchor_virt + delta / clk.speed;
 }
 
 static ClkTimer *clk_find(QEMUTimer *t, bool guest_time)

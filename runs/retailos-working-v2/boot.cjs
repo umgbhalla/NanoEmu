@@ -64,6 +64,21 @@ if(!legacyDisk){
     for(const [i,insn] of code.entries())patched.writeUInt16LE(insn,entry-0x8000000+2*i);
     patched.writeUInt32LE(0x38a00f00,entry-0x8000000+2*code.length);
   }
+  if(process.env.NANO7_REPLAY && process.env.NANO7_FILE_US){
+    // Model the per-FOBJ_READ cost even on cache hits. Time is charged once
+    // per OS read, separately from the assisted 4 KiB media transfers.
+    const us=Number(process.env.NANO7_FILE_US), entry=0x41cddc, stub=0x5505c0;
+    if(!Number.isInteger(us)||us<1||us>10000)throw Error('Invalid FOBJ read delay');
+    if(patched.readUInt32LE(entry)!==0x2400b538)throw Error('Unexpected FOBJ_READ prologue');
+    // Push the original frame, preserve temporaries, wait on the free-running
+    // microsecond counter with wrap-safe subtraction, restore, resume at +4.
+    patched.writeUInt32LE(0xbbf0f133,entry); // b.w 0x085505c0
+    [0xb538,0xb423,0x4c06,0x4d07,0x6820,0x21ff,0x3901,0xd1fd,
+     0x6821,0x1a09,0x42a9,0xd3f8,0xbc23,0x2400,0xf6cc,0xbc00].forEach(
+      (v,i)=>patched.writeUInt16LE(v,stub+2*i));
+    patched.writeUInt32LE(0x3c700084,stub+32);
+    patched.writeUInt32LE(us,stub+36);
+  }
   if(process.env.NANO7_HEAP_LIMIT){
     // Clamp the largest-block query on the assisted guest after RAOPEN.
     // Reuse the replaced read routine's tail. The app and loader stay intact.

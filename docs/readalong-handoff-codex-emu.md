@@ -5,6 +5,16 @@ emulator can catch block ordering, stalls and UI regressions. The first
 device session exposed timing errors. Start with the two saved traces
 under runs/ra-session-y4u6x7h1. Never access the physical iPod as an agent.
 
+## Session 1 follow-up
+
+E16 6e34d4e waits up to 120 s for the same mount, checks identity and
+records the session 2 gestures separately. Thirteen mocked tests passed.
+E13 r48dc97, runs/ra-calibrate-qmntohyy/result.json, passed both loop and
+underrun gates. Maximum loops were 127/130 ms and 101/117 ms (guest/device).
+Interactive peak read was 5.9/10.7 ms. See readalong-fidelity.md E13 for
+the two-trace command, limitations and cost refinements. E20 nano-ci was
+requested in bus message 1043.
+
 ## Intent and goal
 
 Make ReadAlong regressions reproducible before human proof on RetailOS

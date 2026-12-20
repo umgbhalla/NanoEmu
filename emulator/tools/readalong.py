@@ -112,11 +112,19 @@ def _launch(args, work, steps):
         env["NANO7_READ_FAULT"] = "%d,%d,%d" % (
             fault["extra_us"], fault["jitter_us"], int(fault["sleep"]))
     fixed = getattr(args, "fixed", False)
-    env.pop("NANO7_REPLAY", None)
+    for key in ("NANO7_REPLAY", "NANO7_CPU_PERMILLE", "NANO7_FILE_US", "NANO7_SCHED_1MS"):
+        env.pop(key, None)
     if fixed:
         import readalong_replay
         from readalong_perf import costs
-        (work / "costs.json").write_text(json.dumps(costs(args.shift, args.read_us), indent=2))
+        model = getattr(args, "model", None) or dict(shift=args.shift, read_us=args.read_us)
+        if model.get("scheduler_ms") == 1:
+            env["NANO7_SCHED_1MS"] = "1"
+        if model.get("file_us"):
+            env["NANO7_FILE_US"] = str(model["file_us"])
+        if model.get("cpu_permille"):
+            env["NANO7_CPU_PERMILLE"] = str(model["cpu_permille"])
+        (work / "costs.json").write_text(json.dumps(costs(**model), indent=2))
         readalong_replay.prepare(work, steps, env)
     cmd = ["node", "boot.cjs", args.qemu.resolve(), args.kit / "NanoInspector-39A10023-SDRAM-32MiB.bin",
            args.kit / "Firmware.MSE", args.kit / "bootrom-vrom.bin"]
@@ -226,11 +234,16 @@ def main(argv=None):
     parser.add_argument("--cache-book", action="store_true", help="clone the immutable book FAT image")
     parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
     parser.add_argument("--fixed", action="store_true", help="schedule input on virtual deadlines")
+    parser.add_argument("--session-1", action="store_true", help="fixed replay with the measured E13 cost table")
     parser.add_argument("--shift", type=int, choices=range(6), default=2)
     parser.add_argument("--read-us", type=int, default=250)
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args(argv)
     args.kit = args.kit.resolve()
+    if args.session_1:
+        from readalong_perf import SESSION_1
+        args.fixed, args.model = True, SESSION_1
+        args.shift, args.read_us = SESSION_1["shift"], SESSION_1["read_us"]
     if not 0 <= args.read_us <= 100000 or args.timeout <= 0:
         parser.error("invalid read cost or timeout")
     steps = json.loads(args.scenario.read_text())
