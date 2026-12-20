@@ -111,3 +111,25 @@ The original duration logic added four 160 ms tails (49332.245 ms total).
 The zero-tail build played 2147328 frames (48692.245 ms). After removing
 the marked padding, all 8589312 PCM bytes matched. The count of initial
 tails depends on when the app's overrun fallback triggers.
+
+## E5. Read the current trace
+
+```sh
+python3 emulator/tools/readalong_trace.py "$RUN/retail-disk.raw" > current.txt
+python3 emulator/tools/readalong_trace.py --snapshot "$RUN/trace-ring.bin"
+```
+
+RUN is the printed guest directory. The reader opens only a regular image
+and uses the assisted FAT32 partition at block 0xc07f. The resident keeps
+the current HBTR ring in RAM. Its optional /Library/lasttrace.bin is from
+the previous boot. To read that file explicitly add
+`--path /Library/lasttrace.bin`. A missing or inconsistent ring fails.
+
+The scenario runner snapshots 4112 bytes via the validated RTP2 boot-report
+pointer at 0x086c9b84+0x150. After QEMU exits it copies that snapshot to a
+slot reserved during staging at /Data/ReadAlong/emu-trace.bin, then verifies
+the FAT readback against the snapshot. This file is an emulator export.
+The guest does not write it. The decoder prints the last 256 entries in
+chronological order and reports total entries on stderr. The smoke test
+read 297 entries total, retained 256 and ended with RAUNLD. For long runs,
+place assertions before the markers roll out of the ring.
