@@ -83,3 +83,8 @@ the Lantern figures overlay and r48dc97 calibration result. The reader
 reported position progress and emitted 290354 frames over 6.584 s with
 20 completions and no SFX issues. Staging tests run without the kit
 with `python3 emulator/tools/test_nano_ci.py`.
+
+For the illustrated Lantern scenario and the six-step redraw probe,
+see [E21](readalong-fidelity.md#e21-session-2-and-the-cost-of-edge-press).
+Use `--readalong-check figures` or `--readalong-check dent` with
+`--audio-ms` to include queue and action checks in result.json.
