@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -32,6 +33,30 @@ class DeviceKit(unittest.TestCase):
 
     def update(self):
         install(self.vol, self.out, self.fixture, self.ident, True)
+
+    def test_appledouble_retry(self):
+        book = self.vol / DATA / "books" / LANTERN
+        for stage in (book.with_name(".lantern-stage"), self.old.parent.with_name(".readalong-stage")):
+            stage.mkdir(parents=True)
+            (stage / "._stale").write_bytes(b"metadata")
+        (self.fixture / "manifest.json").write_bytes(b"book")
+        (self.fixture / ".DS_Store").write_bytes(b"finder")
+        (self.old.parent / "._app.hbapp").write_bytes(b"sidecar")
+        copy = shutil.copyfile
+
+        def fat_copy(src, dest):
+            copy(src, dest)
+            if self.vol in dest.parents:
+                dest.with_name("._" + dest.name).write_bytes(b"generated")
+            return dest
+
+        with patch("readalong_device.shutil.copyfile", side_effect=fat_copy), \
+             patch("shutil.copystat", side_effect=AssertionError("metadata copied")):
+            self.update()
+        self.assertEqual({p.name for p in self.old.parent.iterdir()}, MEMBERS)
+        self.assertEqual([p.name for p in book.iterdir()], ["manifest.json"])
+        self.assertEqual((book / "manifest.json").read_bytes(), b"book")
+        self.assertEqual((self.out / "backup" / APPDIR / "app.hbapp").read_bytes(), b"OLD")
 
     def test_bad_zip(self):
         with zipfile.ZipFile(self.zip, "a") as z:

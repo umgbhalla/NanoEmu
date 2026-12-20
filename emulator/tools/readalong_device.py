@@ -40,20 +40,50 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def sidecar(name):
+    return name == ".DS_Store" or name.startswith("._")
+
+
 def inventory(tree):
     require(tree.is_dir() and not tree.is_symlink(), f"invalid folder {tree}")
     files = {}
     for p in tree.rglob("*"):
         require(not p.is_symlink() and (p.is_file() or p.is_dir()), f"unsafe entry {p}")
-        files[str(p.relative_to(tree))] = sha(p) if p.is_file() else None
+        rel = p.relative_to(tree)
+        if not any(sidecar(part) for part in rel.parts):
+            files[str(rel)] = sha(p) if p.is_file() else None
     return files
 
 
 def checked_copy(src, dest):
     expected = inventory(src)
-    shutil.copytree(src, dest, copy_function=shutil.copyfile)
+    # copytree applies copystat to directories even with copyfile. On FAT
+    # this creates AppleDouble records. Create bare directories instead.
+    dest.mkdir(parents=True)
+    for rel, digest in expected.items():
+        target = dest / rel
+        if digest is None:
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src / rel, target)
     require(inventory(dest) == expected, f"copy mismatch {dest}")
     return expected
+
+
+def clear_stage(stage):
+    # Only the two disposable paths, after a verified backup. Never remove
+    # .readalong-previous, which can be the only recoverable installed app.
+    require(stage.name in (".lantern-stage", ".readalong-stage"), "unknown stage")
+    if stage.exists():
+        require(stage.is_dir() and not stage.is_symlink(), f"invalid stage {stage}")
+        shutil.rmtree(stage)
+
+
+def sweep(tree):
+    for path in tree.rglob("*"):
+        if sidecar(path.name) and path.is_file() and not path.is_symlink():
+            path.unlink(missing_ok=True)
 
 
 def identity(root, fake):
@@ -105,23 +135,27 @@ def install(root, out, fixture, ident, fake):
     data = root / DATA
     require(not (data / ".mock_clock").exists(), "remove demo clock before collecting evidence")
     target = data / "books" / LANTERN
+    tmp = target.with_name(".lantern-stage")
+    clear_stage(tmp)
     if target.exists():
         require(inventory(target) == inventory(fixture), "existing calibration book differs")
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(".lantern-stage")
         checked_copy(fixture, tmp)
         tmp.rename(target)
     (data / "state").mkdir(exist_ok=True)
     dest = root / APPDIR
     stage, old = dest.with_name(".readalong-stage"), dest.with_name(".readalong-previous")
-    require(not old.exists() and not stage.exists(), "unfinished update, inspect Apps before retry")
+    require(not old.exists(), "unfinished update, inspect Apps before retry")
+    clear_stage(stage)
     checked_copy(source, stage)
     if dest.exists():
         require(dest.is_dir(), "invalid previous app")
         dest.rename(old)
     try:
         stage.rename(dest)
+        sweep(dest)
+        sweep(target)
         require(inventory(dest) == inventory(source), "app readback mismatch")
         require(identity(root, fake) == ident, "resident or volume changed")
     except Exception:
