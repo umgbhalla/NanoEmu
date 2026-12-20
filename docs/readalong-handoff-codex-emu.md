@@ -96,6 +96,25 @@ python3 emulator/tools/test_readalong_replay.py
 python3 emulator/tools/readalong_perf.py --compare runs/ra-session-y4u6x7h1/lantern.txt runs/ra-gate-3vebdsoz-audio/trace.txt
 ```
 
+## E21 closeout
+
+Final scope per bus 1439. See [E21 commands and probe limitations](readalong-fidelity.md#e21-session-2-and-the-cost-of-edge-press).
+The probe builds live only under ignored runs/. They copy the selected
+ReadAlong and SDK sources. Regenerate the keys build on the exact intended
+session revision. The diagnostic app displays the ruler at EOF.
+
+| Commit | Run and evidence |
+| --- | --- |
+| f7a5009 | Key ruler rd684fe, runs/ra-nano_ci-u5sz7_3j. Three synthetic taps reached RAKEYY and the parser. Human y coordinates still unknown. Use --key-positions with the key build for session 2. |
+| f7a5009 | Forced edge redraw r372d9c, runs/ra-nano_ci-nciccdy7. Six 6x80 flushes cost 14.792 ms combined, peak 2.476 ms, zero underruns. Keep the low-lead guard. |
+| 5aad2ca | Calibrated F2 ra01cb2, runs/ra-nano_ci-zacjub9u, eb4e0f91. Min lead 594 ms, worst loop 140 ms, 891305 frames, zero underruns or starves. Earlier 148 ms came from a build without the refill worker. |
+
+The human must capture Lantern before touching the ruler, then tap the
+blue strip beside Volume +, Play/Pause and Volume - and press Return.
+The script saves key-positions.json before the rest of the checklist and
+includes key_y_px in its final verdict.json. A separate live read isolates these taps.
+Do not use simulated coordinates for the physical UI.
+
 ## Next steps and open questions
 
 1. Keep the session 1 pair as training evidence. On a new capture, use
