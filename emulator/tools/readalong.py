@@ -19,17 +19,7 @@ KIT = ROOT.parent / "NanoEmu/runs/retailos-working-v2"
 APP = ROOT.parent / "ipod-readalong"
 
 
-def stage(args, work):
-    bootstrap = args.repo / "emulator-bootstrap"
-    for name in ("fixture.json", "reset.txt"):
-        shutil.copyfile(args.kit / name, work / name)
-    blob = work / "nanoapps-bootstrap"
-    blob.mkdir()
-    for name in ("meta.json", "disk_bootstrap.relocated.bin"):
-        shutil.copyfile(args.kit / "nanoapps-bootstrap" / name, blob / name)
-    subprocess.run(["python3", bootstrap / "patch_boot.py", "--kit-boot",
-                    ROOT / "runs/retailos-working-v2/boot.cjs", "--out", work / "boot.cjs"], check=True)
-    package = args.package or args.repo / "fixture/dist/the-lantern-keeper"
+def prepare_book(package, work, repo, segment_frames=1280):
     manifest = json.loads((package / "manifest.json").read_text())
     book = manifest["book"]["id"]
     if not book or book in (".", "..") or Path(book).name != book:
@@ -39,12 +29,32 @@ def stage(args, work):
         shutil.copytree(package, work / "book")
         package = work / "book"
         metadata = work / "stream.json"
-        subprocess.run(["python3", args.repo / "tools/stream_prep.py", "--audio",
+        subprocess.run(["python3", repo / "tools/stream_prep.py", "--audio",
                         package / audio["file"], "--out-dir", package / "audio",
                         "--metadata-out", metadata, "--frames-per-segment",
-                        str(getattr(args, "segment_frames", 1280))], check=True)
+                        str(segment_frames)], check=True)
         audio["stream"] = json.loads(metadata.read_text())
         (package / "manifest.json").write_text(json.dumps(manifest))
+    return package, manifest
+
+
+def stage_bootstrap(kit, work):
+    for name in ("fixture.json", "reset.txt"):
+        shutil.copyfile(kit / name, work / name)
+    blob = work / "nanoapps-bootstrap"
+    blob.mkdir()
+    for name in ("meta.json", "disk_bootstrap.relocated.bin"):
+        shutil.copyfile(kit / "nanoapps-bootstrap" / name, blob / name)
+
+
+def stage(args, work):
+    stage_bootstrap(args.kit, work)
+    bootstrap = args.repo / "emulator-bootstrap"
+    subprocess.run(["python3", bootstrap / "patch_boot.py", "--kit-boot",
+                    ROOT / "runs/retailos-working-v2/boot.cjs", "--out", work / "boot.cjs"], check=True)
+    package = args.package or args.repo / "fixture/dist/the-lantern-keeper"
+    package, manifest = prepare_book(package, work, args.repo, getattr(args, "segment_frames", 1280))
+    book = manifest["book"]["id"]
     if getattr(args, "cache_book", False):
         if args.package is None or package != args.package or getattr(args, "read_fault", None):
             raise ValueError("cache requires a presegmented package without sector faults")
@@ -94,6 +104,9 @@ def _launch(args, work, steps):
                 "BUTTONS", "RESET", "LEGACY_DISK", "WATCH", "PTS",
                 "NANO7_READ_FAULT", "NANO7_FAULT_SEGMENT"):
         env.pop(key, None)
+    env.pop("NANO7_CI_BOOTSTRAP", None)
+    if getattr(args, "ci_bootstrap", False):
+        env["NANO7_CI_BOOTSTRAP"] = "1"
     env.pop("NANO7_BOOK_BASE", None)
     if getattr(args, "book_base", None):
         env["NANO7_BOOK_BASE"] = str(args.book_base)
@@ -106,11 +119,19 @@ def _launch(args, work, steps):
         env["NANO7_READ_FAULT"] = "%d,%d,%d" % (
             fault["extra_us"], fault["jitter_us"], int(fault["sleep"]))
     fixed = getattr(args, "fixed", False)
-    env.pop("NANO7_REPLAY", None)
+    for key in ("NANO7_REPLAY", "NANO7_CPU_PERMILLE", "NANO7_FILE_US", "NANO7_SCHED_1MS"):
+        env.pop(key, None)
     if fixed:
         import readalong_replay
         from readalong_perf import costs
-        (work / "costs.json").write_text(json.dumps(costs(args.shift, args.read_us), indent=2))
+        model = getattr(args, "model", None) or dict(shift=args.shift, read_us=args.read_us)
+        if model.get("scheduler_ms") == 1:
+            env["NANO7_SCHED_1MS"] = "1"
+        if model.get("file_us"):
+            env["NANO7_FILE_US"] = str(model["file_us"])
+        if model.get("cpu_permille"):
+            env["NANO7_CPU_PERMILLE"] = str(model["cpu_permille"])
+        (work / "costs.json").write_text(json.dumps(costs(**model), indent=2))
         readalong_replay.prepare(work, steps, env)
     cmd = ["node", "boot.cjs", args.qemu.resolve(), args.kit / "NanoInspector-39A10023-SDRAM-32MiB.bin",
            args.kit / "Firmware.MSE", args.kit / "bootrom-vrom.bin"]
@@ -220,11 +241,16 @@ def main(argv=None):
     parser.add_argument("--cache-book", action="store_true", help="clone the immutable book FAT image")
     parser.add_argument("--qemu", type=Path, default=ROOT / "emulator/vendor/qemu-9.1.2/build/qemu-system-arm")
     parser.add_argument("--fixed", action="store_true", help="schedule input on virtual deadlines")
+    parser.add_argument("--session-1", action="store_true", help="fixed replay with the measured E13 cost table")
     parser.add_argument("--shift", type=int, choices=range(6), default=2)
     parser.add_argument("--read-us", type=int, default=250)
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args(argv)
     args.kit = args.kit.resolve()
+    if args.session_1:
+        from readalong_perf import SESSION_1
+        args.fixed, args.model = True, SESSION_1
+        args.shift, args.read_us = SESSION_1["shift"], SESSION_1["read_us"]
     if not 0 <= args.read_us <= 100000 or args.timeout <= 0:
         parser.error("invalid read cost or timeout")
     steps = json.loads(args.scenario.read_text())

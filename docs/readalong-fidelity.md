@@ -253,8 +253,8 @@ loop, tick, read and cumulative underrun differences. With S3 monitoring,
 no RAUND means zero reported underruns. Device zero must match exactly.
 Exit 0 requires worst and average loop times and underruns within 20%.
 Exit 1 indicates a miss. Exit 2 indicates insufficient or unmatched
-evidence. The launch-only device trace lacks both S3 markers. The
-20% hardware prediction target remains unverified.
+evidence. The launch-only device trace lacks both S3 markers. See E13 for paired
+session 1 results. Independent device validation remains open.
 
 ## E9. Fault scenarios
 
@@ -354,22 +354,77 @@ python3 "$ra/tools/live_trace.py" "$sdk" > "$capture/trace.txt" &&
 Replace merged0.zip with the exact installed ZIP. With the matching
 dist/ReadAlong.zip in ipod-readalong, simply run
 `emulator/tools/readalong-calibrate DEVICE_TRACE`. The calibrator only
-reads saved text and launches two serial guests via the bus. It requires
+reads saved text and launches serial guests via the bus. It requires
 RAEND, at least three RAPERF windows and RASEG timing. A truncated ring,
 different window count or different segment sequence cannot be paired.
 Check the ZIP digest, start position and package before comparing.
 
-The first guest uses shift 2 and 250 us per sector. The median RAPERF
-maximum tick ratio scales the CPU cost to the nearest ICOUNT shift (0..5).
-The median ratio of matching nonzero RASEG total durations scales the
-sector cost (1..100000 us). These are effective costs. Scheduling and
-filesystem overhead contribute to both measurements. The CPU scale also
-sets the estimated decode and flush costs. The second guest actually runs
-those settings. The command prints the fitted table, both comparisons and
-a runs/ra-calibrate-* directory with result.json. Use its model.shift and
-model.read_us as --shift and --read-us on subsequent --fixed runs. Exit 0
-meets E8 on this capture, 1 misses the target, and insufficient data exits
-nonzero. Check a separate capture before claiming predictive accuracy.
+The first guest uses shift 2 and 250 us per sector. When the median loop
+is 38..44 ms there and 18..23 ms on the device, the fitter selects the
+session 1 profile. The RetailOS refill task sleeps for 20 ms. The old
+500 Hz scheduler took about 40 ms to do that. The profile runs timer B
+at 6 MHz (1 ms per 6000 counts), leaving the microsecond and SFX clocks
+on guest time. A fractional multiplier scales instruction time between
+ICOUNT shifts. A timed FOBJ_READ trampoline charges each OS read, even on
+cache hits. Media transfers still pay per 4096-byte sector. These are
+effective costs for this assisted boot. They do not measure a crystal
+frequency, NAND latency or physical CPU clock.
+
+For other cadences the previous fit still uses median maximum tick and
+segment-duration ratios. Each prediction boots a fresh guest. Failed
+prefetch, missing EOF or a different sequence invalidates a Lantern pair.
+Exit 0 requires both loop measures and cumulative underruns within 20%
+on each workload. Check every diagnostic in result.json too. An observed
+zero requires an exact match. Exit 1 indicates a miss. Incomplete or
+unmatched evidence fails the command.
+
+To reproduce the two-workload fit on the private session 1 evidence, run
+
+```sh
+D=runs/ra-session-y4u6x7h1
+emulator/tools/readalong-calibrate "$D/lantern.txt" --app "$D/ReadAlong.zip" \
+  --interactive "$D/interactive.txt"
+python3 emulator/tools/readalong_perf.py --session-1
+python3 emulator/tools/test_readalong_replay.py
+```
+
+Use --book to override the local Thinking in Systems package. This
+interactive plan is specific to session 1. It restores 19 s, crosses to
+chapter 2 and seeks to 19, 80, 76 and 76 s. It uses taps for the last
+four Play/Pause toggles. It checks all six pause positions within 2 s,
+five RAPERF windows and both completed prefetch IDs. Only the guest's
+initial synchronous open falls outside the captured device ring. This
+reconstructs the workload approximately. It cannot verify physical key
+routing. Run --refine 1..4 to try additional cost adjustments on fresh
+guests. The search favors passing both E8 gates and then the smallest
+worst relative error. The command saves trials and the winning settings
+under runs/ra-calibrate-*/result.json. Allow one boot per workload per
+trial, plus one baseline. Use --session-1 with readalong.py to apply
+the checked-in table. Allow 10500 ms after the second launcher tap
+instead of 6500 ms when scheduling the first swipe.
+
+Session 1 training run r6d3e0a (app 03b6c3ec, build r07eb5f) selected
+5.9 ns/instruction, 390 us/sector and 1300 us/file read. Both E8 gates
+passed. Eleven of twelve diagnostics fell within 20%. The interactive
+peak read was 43.9% low. Keep using real captures for long-tail latency.
+The two traces were used during fitting. A new capture is needed to
+check predictive accuracy.
+
+| Measurement | Lantern device | Lantern guest | Interactive device | Interactive guest |
+| --- | ---: | ---: | ---: | ---: |
+| Average loop ms | 20.44 | 20.44 | 20.8 | 20.6 |
+| Maximum loop ms | 130 | 127 | 117 | 101 |
+| Maximum tick ms | 14.2 | 14.9 | 16.5 | 17.9 |
+| Total segment ms | 78 | 64 | 133 | 141 |
+| Slowest read ms | 28.1 | 26.4 | 10.7 | 6.0 |
+| Reported underruns | 0 | 0 | 0 | 0 |
+
+The raw report is runs/ra-calibrate-vy7i3a72/result.json. This run used
+--refine 1 from bac93e4. Its initial 1150 us/file trial repeated r48dc97
+(runs/ra-calibrate-qmntohyy/result.json) byte for byte on both trace,
+WAV and replay outputs. The 1300 us trial brought Lantern segment total
+from 62 to 64 ms. For earlier G2 comparisons, retain the 1150 us report.
+New --session-1 runs start with the selected 1300 us cost.
 
 To install the ReadAlong gate wrapper from that project's root, run
 `install -m 755 /Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-integration/gate tools/gate`.
@@ -483,3 +538,167 @@ verified analog jack detect signal, a playing Music queue and concurrent
 mixer routing. Unplug, competing Music, system volume gain and ducking
 remain human listening tests. Home would exit the app. Neither Home nor
 a second SFX descriptor is a substitute for starting Music mid-play.
+
+## E16. One human-operated device session
+
+### Rehearse without a device
+
+```sh
+python3 emulator/tools/test_readalong_device.py
+nice -n 10 emulator/tools/readalong-device-session --dry-run runs/ra-gate-tkxi92n4-audio/trace.txt --app ../ipod-readalong-codex/build/catch2.zip
+```
+
+Dry mode creates its own fake mounted tree under runs/ra-session-*.
+It never invokes diskutil or a USB reader. Supply a complete uninterrupted
+Lantern emulator trace and the matching app. The script uses synthetic
+state, installs the real ZIP into the fake directory, runs the real
+trace checker and submits both calibration boots via the ReadAlong bus.
+Run r37bb6f passed this control. The failure tests cover a bad archive,
+a symlink, backup failure, a failed swap, stale progress and a different
+resident on return. Neither test exercises physical USB.
+
+### Human only, on the Mac with one authorized iPod
+
+Use the existing NanoApps installation documented in ReadAlong
+docs/device-install.md. The script accepts only the verified stock backup (c79da258...fb2091)
+and ReadAlong-patched n7airpods (eea4c2d6...376cb8) SHA-256 values.
+backup/inventory.json records resident_variant and the full resident_sha256.
+Changing between those two builds during a session fails the remount check.
+Have the SDK macOS reader built, Python 3.11+, ffmpeg, the QEMU build,
+the two installed real books and enough free space for the backup.
+Confirm that ipod-readalong/dist/ReadAlong.zip is the intended diagnostic
+build. The following command updates the mounted app.
+
+```sh
+cd /Users/zeus/hub/NanoEmu-codex
+nice -n 10 emulator/tools/readalong-device-session --install /Volumes/IPOD
+```
+
+1. The script checks the external USB FAT mount, volume UUID and resident
+   hash. It copies Apps and Data/ReadAlong into a private host directory,
+   verifies the backup, adds the matching Lantern book if absent and
+   replaces only Apps/ReadAlong.nanoapp. A conflicting Lantern package
+   stops the update. The resident is read only. The prior app remains
+   available in backup/Apps. A failed swap attempts to restore it.
+2. After automatic eject, keep the USB cable attached. At Home press
+   Return for the initial boot and ring count. Open ReadAlong and play
+   Lantern from zero without interruption. Press Return at EOF, about
+   49 s later, before leaving the reader.
+3. Follow the printed session-2 checklist. Check all three edge swipes,
+   continued Library narration and the side key's single, double and
+   triple clicks. Stock Music and Now Playing must stay away during each
+   gesture and wake. Press Return to capture the live ring before answering
+   each prompt. operator.json preserves individual results. Only an absent
+   figure fixture can be skipped.
+4. Disconnect and reconnect USB when prompted. Return starts a 120 s poll
+   for the original mount. A different UUID or resident fails. The script checks
+   identity and app contents again, collects state and archives any
+   Library/lasttrace.bin as previous-boot.bin. Reconnection can exit
+   the app. Only the separately saved live Lantern trace is suitable
+   for calibration. Never substitute the previous boot's trace.
+
+Read verdict.json in the printed directory. PASS requires operator
+confirmation, fresh live records from the same boot, a new or updated
+Lantern state file, successful trace_check with hardware position and
+performance markers, EOF and the E13 prediction check. An incomplete
+session fails. Keep the backup and reports private. If calibration alone
+is interrupted, retry readalong-calibrate with the saved lantern.txt
+and --app pointing to the session's ReadAlong.zip. Eject through Finder
+after inspection. No firmware operation is part of this workflow.
+
+## E18. Sample-accurate G5 join
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_scale.py --app ../ipod-readalong-codex/build/mono1.zip
+nice -n 10 env RA_JOIN_WORK=runs/ra-fdx18808 python3 emulator/tools/test_readalong_join.py -v
+```
+
+Submit these commands as separate bus jobs. The scale runner requires
+the ordered chapter prefetch, ready and hit markers. It reads the join
+from the first two contiguous chapter entries on the same track. It
+checks every descriptor and timestamp from playback start through at
+least one second beyond the join. It also compares the entire WAV prefix
+with an independent continuous decode of complete source MP3 frames
+using ReadAlong's pcm_check.c. A splice, wrong sample, unpaired descriptor,
+padding or drain fails. Silence already in the book is valid.
+
+On the 694-segment book, r3ac962 (mono1) and rf402f7 (seek1) crossed at
+25860 ms, output frame 1140426. Both had zero gap frames and matched
+1185408/1185408 stereo frames. See join.json and scale.json. Run rd821a7
+changed one bit at the join in a temporary WAV copy. The checker identified
+the exact bad frame. The eight later manual seeks are graded separately.
+
+## E19. Largest free block over the real book
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_soak.py
+nice -n 10 python3 emulator/tools/readalong_soak.py --full
+python3 emulator/tools/test_readalong_soak.py
+```
+
+Run the two soaks separately via the bus. Both compile ReadAlong's
+native engine and stream the private 694-segment package in order.
+The default stops after two hours. --full continues through EOF and checks
+the exact frame count, all 693 prefetches, all 14 chapter transitions and
+the final voice drain. The same allocator and virtual clock limits as E12
+apply. These samples cover native engine allocations only.
+
+Each run writes samples.csv every five virtual seconds, minutes.csv with
+minimum and maximum largest-free bytes, and trend.json with net change,
+extrema and the least-squares slope in bytes/hour. The gate requires a
+flat series. A transient dip fails even if the slope is zero.
+
+| Run | Played ms | Samples | Chapters crossed | Largest free (bytes) | Bytes/hour | Wall seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| r3da08f | 7200025 | 1441 | 7 | 3411744 | 0 | 2.262 |
+| r9ebc7b | 23187696 | 4639 | 14 | 3411744 | 0 | 6.525 |
+
+Both runs used the mono-capable S5 hooks at ReadAlong b9f90f1. The
+two-hour series matched the first two hours of the full run. Both had
+zero observed playhead drift, underruns and starves.
+
+## E17. Font screenshots
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_ui.py --golden emulator/tools/goldens/fonts --app /path/to/F1.zip
+```
+
+Use the bus for the ARM replay. This profile makes a temporary Lantern
+copy, substitutes sample.txt for the first sentence and updates the cue
+with ReadAlong's own text ID function. The narration is unchanged, so
+use this profile for typography only. The sample covers the 15 non-ASCII
+book code points in the F1 font inventory. The guest must publish
+RAFONT 0x0000003f 0x00008014 (six probes, 128 characters, 20 px line
+height). The two reader panels show the sample on highlighted and plain
+backgrounds. Library and Contents exercise the heading and smaller UI
+fonts in both themes. The profile also checks two paired touch sequences.
+
+Run r659e0d with ARM ZIP 78c5e135 matched eight reviewed screenshots and
+24 regions. The Reader pinch screenshots document sentence selection
+before the F2 viewer. They do not certify figure zoom.
+
+### E17. F2 figure regression
+
+Use the Lantern figures package built by ReadAlong d7a7e2e and the
+corresponding ReadAlong.zip (SHA-256 prefix 710b1c8b). Run via the bus.
+
+```sh
+ra=../ipod-readalong-claude
+nice -n 10 python3 emulator/tools/readalong_ui.py \
+  --golden emulator/tools/goldens/figures --app "$ra/dist/ReadAlong.zip" \
+  --package "$ra/fixture/dist/the-lantern-keeper-figures"
+```
+
+The seven reviewed screens cover the marker, fit, spread, pan, inward
+pinch, Fit and Back. The higher-resolution asset remains loaded after
+zooming out. RAFIGT must show 256 to 460 to 256 in Q8 units, and RAPOS
+must advance beyond 16 s after Back. The fixed replay rb580d6 delivered
+both pairs and 883499 WAV frames in 20.034 s with no SFX issues.
+Independent boot rddbd60 matched all 21 regions and emitted the same
+883499 frames without a reported SFX issue.
+
+## E20. General NanoApp gate
+
+See [nano-ci](nano-ci.md) for the one-command ZIP runner. Calculator
+r7c4474 matched its reviewed panel. ReadAlong r18d261 used the session 1
+cost table and passed trace and SFX checks.

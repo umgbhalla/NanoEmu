@@ -4,17 +4,26 @@ import argparse
 from pathlib import Path
 from readalong import APP
 from readalong_job import submit
-from readalong_calibrate import check_trace
+from readalong_calibrate import check_trace, interactive_values
 
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument("trace", type=Path)
 p.add_argument("--app", type=Path, default=APP / "dist/ReadAlong.zip")
 p.add_argument("--repo", type=Path, default=APP)
+p.add_argument("--interactive", type=Path, help="session 1 real-book trace")
+p.add_argument("--book", type=Path, help="Thinking in Systems stream package")
+p.add_argument("--refine", type=int, choices=range(5), default=0, help="extra file-cost trials")
 args = p.parse_args()
 try:
     check_trace(args.trace)
+    if args.interactive:
+        interactive_values(args.interactive)
+        args.book = args.book or args.repo / "private/thinking-in-systems/package-stream"
+        if not (args.book / "manifest.json").is_file():
+            p.error("missing session 1 package, use --book")
     if not args.app.is_file():
         p.error("missing ZIP")
 except (OSError, ValueError) as exc:
     p.error(str(exc))
-raise SystemExit(submit("calibrate", {k: str(v.resolve()) for k, v in vars(args).items()}))
+request = {k: str(v.resolve()) if isinstance(v, Path) else v for k, v in vars(args).items()}
+raise SystemExit(submit("calibrate", request, timeout=150 * (1 + (1 + args.refine) * (1 + bool(args.interactive)))))
