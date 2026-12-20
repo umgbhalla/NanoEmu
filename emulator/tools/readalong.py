@@ -19,6 +19,25 @@ KIT = ROOT.parent / "NanoEmu/runs/retailos-working-v2"
 APP = ROOT.parent / "ipod-readalong"
 
 
+def prepare_book(package, work, repo, segment_frames=1280):
+    manifest = json.loads((package / "manifest.json").read_text())
+    book = manifest["book"]["id"]
+    if not book or book in (".", "..") or Path(book).name != book:
+        raise ValueError("invalid book id")
+    audio = manifest["audio"]["files"][0]
+    if "stream" not in audio:
+        shutil.copytree(package, work / "book")
+        package = work / "book"
+        metadata = work / "stream.json"
+        subprocess.run(["python3", repo / "tools/stream_prep.py", "--audio",
+                        package / audio["file"], "--out-dir", package / "audio",
+                        "--metadata-out", metadata, "--frames-per-segment",
+                        str(segment_frames)], check=True)
+        audio["stream"] = json.loads(metadata.read_text())
+        (package / "manifest.json").write_text(json.dumps(manifest))
+    return package, manifest
+
+
 def stage(args, work):
     bootstrap = args.repo / "emulator-bootstrap"
     for name in ("fixture.json", "reset.txt"):
@@ -30,21 +49,8 @@ def stage(args, work):
     subprocess.run(["python3", bootstrap / "patch_boot.py", "--kit-boot",
                     ROOT / "runs/retailos-working-v2/boot.cjs", "--out", work / "boot.cjs"], check=True)
     package = args.package or args.repo / "fixture/dist/the-lantern-keeper"
-    manifest = json.loads((package / "manifest.json").read_text())
+    package, manifest = prepare_book(package, work, args.repo, getattr(args, "segment_frames", 1280))
     book = manifest["book"]["id"]
-    if not book or book in (".", "..") or Path(book).name != book:
-        raise ValueError("invalid book id")
-    audio = manifest["audio"]["files"][0]
-    if "stream" not in audio:
-        shutil.copytree(package, work / "book")
-        package = work / "book"
-        metadata = work / "stream.json"
-        subprocess.run(["python3", args.repo / "tools/stream_prep.py", "--audio",
-                        package / audio["file"], "--out-dir", package / "audio",
-                        "--metadata-out", metadata, "--frames-per-segment",
-                        str(getattr(args, "segment_frames", 1280))], check=True)
-        audio["stream"] = json.loads(metadata.read_text())
-        (package / "manifest.json").write_text(json.dumps(manifest))
     if getattr(args, "cache_book", False):
         if args.package is None or package != args.package or getattr(args, "read_fault", None):
             raise ValueError("cache requires a presegmented package without sector faults")

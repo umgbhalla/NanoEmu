@@ -1,0 +1,245 @@
+"""Operator-run ReadAlong session. Dry runs use only a fresh local directory."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from readalong import APP, ROOT, TOOLS, prepare_book
+
+SDK = APP.parent / "ipod-nano7-repos/nfzerox__NanoApps"
+RESIDENT = "c79da25880cecb0f39f0f7da395b9f8b00dc374fa4c3d9a56f9e26f4fefb2091"
+APPDIR = Path("Apps/ReadAlong.nanoapp")
+DATA = Path("Data/ReadAlong")
+LANTERN = "the-lantern-keeper"
+MEMBERS = {"manifest.napp", "app.hbapp", "icon.bin"}
+CHECKLIST = """Use the real book for at least 60 seconds. Start Thinking in Systems
+at zero and listen across the chapter change at 25.86 s. Note any gap.
+Turn pages in both directions. Open Contents, choose a chapter, tap a
+sentence and check that narration follows. Open a figure and pinch out/in
+if available. Turn the screen off for 10 seconds, wake and check progress.
+Return to Library to save state. Keep the cable attached."""
+
+
+def require(test, message):
+    if not test:
+        raise ValueError(message)
+
+
+def sha(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def inventory(tree):
+    require(tree.is_dir() and not tree.is_symlink(), f"invalid folder {tree}")
+    files = {}
+    for p in tree.rglob("*"):
+        require(not p.is_symlink() and (p.is_file() or p.is_dir()), f"unsafe entry {p}")
+        files[str(p.relative_to(tree))] = sha(p) if p.is_file() else None
+    return files
+
+
+def checked_copy(src, dest):
+    expected = inventory(src)
+    shutil.copytree(src, dest, copy_function=shutil.copyfile)
+    require(inventory(dest) == expected, f"copy mismatch {dest}")
+    return expected
+
+
+def identity(root, fake):
+    require(root.is_absolute() and root == root.resolve(), "use the exact mount path")
+    for rel in ["Apps", "Data", "Library", "Library/resident.hbapp",
+                "Library/lasttrace.bin", DATA, APPDIR]:
+        require(not (root / rel).is_symlink(), f"symlink at {rel}")
+    if fake:
+        return ("fake", sha(root / "Library/resident.hbapp"))
+    require(sys.platform == "darwin" and root.parent == Path("/Volumes") and root.is_mount(),
+            "expected an external macOS mount")
+    info = plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", root]))
+    require(info.get("MountPoint") == str(root) and info.get("Internal") is False and
+            info.get("BusProtocol") == "USB" and info.get("VolumeUUID") and
+            info.get("FilesystemType") == "msdos", "not an external USB FAT volume")
+    resident = sha(root / "Library/resident.hbapp")
+    require(resident == RESIDENT, "unknown resident hash, stopped before writing")
+    return (info["VolumeUUID"], resident)
+
+
+def unpack(archive, dest):
+    dest.mkdir()
+    with zipfile.ZipFile(archive) as z:
+        names = {APPDIR.name + "/" + n for n in MEMBERS}
+        require(len(z.infolist()) == len(names) and set(z.namelist()) == names,
+                "unexpected app ZIP paths")
+        for item in z.infolist():
+            require(0 < item.file_size <= 8 << 20, "invalid app member size")
+            (dest / Path(item.filename).name).write_bytes(z.read(item))
+    require((dest / "app.hbapp").read_bytes()[:4] == b"HRL1", "bad app header")
+
+
+def install(root, out, fixture, ident, fake):
+    source = out / "new-app"
+    unpack(out / "ReadAlong.zip", source)
+    backup = out / "backup"
+    backup.mkdir()
+    snapshots = {}
+    for rel in (Path("Apps"), DATA):
+        if rel == DATA and not (root / rel).exists():
+            continue
+        snapshots[str(rel)] = checked_copy(root / rel, backup / rel)
+    pos = root / DATA / "state" / (LANTERN + ".pos")
+    snapshots["lantern_mtime_ns"] = pos.stat().st_mtime_ns if pos.exists() else None
+    snapshots["resident_sha256"] = ident[1]
+    (backup / "inventory.json").write_text(json.dumps(snapshots, indent=2))
+    require(identity(root, fake) == ident, "volume changed during backup")
+    data = root / DATA
+    require(not (data / ".mock_clock").exists(), "remove demo clock before collecting evidence")
+    target = data / "books" / LANTERN
+    if target.exists():
+        require(inventory(target) == inventory(fixture), "existing calibration book differs")
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(".lantern-stage")
+        checked_copy(fixture, tmp)
+        tmp.rename(target)
+    (data / "state").mkdir(exist_ok=True)
+    dest = root / APPDIR
+    stage, old = dest.with_name(".readalong-stage"), dest.with_name(".readalong-previous")
+    require(not old.exists() and not stage.exists(), "unfinished update, inspect Apps before retry")
+    checked_copy(source, stage)
+    if dest.exists():
+        require(dest.is_dir(), "invalid previous app")
+        dest.rename(old)
+    try:
+        stage.rename(dest)
+        require(inventory(dest) == inventory(source), "app readback mismatch")
+        require(identity(root, fake) == ident, "resident or volume changed")
+    except Exception:
+        if dest.exists():
+            dest.rename(stage)
+        if old.exists():
+            old.rename(dest)
+        raise
+    if old.exists():
+        shutil.rmtree(old)
+    print("Verified backup", backup, "and app", sha(out / "ReadAlong.zip"), flush=True)
+
+
+def live(out, name):
+    result = subprocess.run([sys.executable, APP / "tools/live_trace.py", SDK],
+                            capture_output=True, text=True, timeout=30)
+    (out / (name + ".log")).write_text(result.stderr)
+    require(result.returncode == 0, "live capture failed, see " + name + ".log")
+    m = re.search(r"boot=(\d+) entries=(\d+) retained=(\d+)", result.stderr)
+    require(m is not None, "missing boot and record counts")
+    (out / (name + ".txt")).write_text(result.stdout)
+    return tuple(map(int, m.groups()))
+
+
+def collect(root, out, ident, fake):
+    require(identity(root, fake) == ident, "different volume or resident after remount")
+    require(inventory(root / APPDIR) == inventory(out / "new-app"), "installed app changed")
+    # The disk file contains the previous boot. Archive only, never grade it.
+    previous = root / "Library/lasttrace.bin"
+    if previous.is_file():
+        shutil.copyfile(previous, out / "previous-boot.bin")
+    state = checked_copy(root / DATA / "state", out / "state")
+    pos = LANTERN + ".pos"
+    if pos not in state:
+        return False
+    backup = json.loads((out / "backup/inventory.json").read_text())
+    if (backup.get(str(DATA), {}).get("state/" + pos) == state[pos] and
+            backup["lantern_mtime_ns"] == (root / DATA / "state" / pos).stat().st_mtime_ns):
+        return False
+    lines = (out / "state" / pos).read_text().splitlines()
+    return (len(lines) >= 5 and lines[0] == LANTERN and lines[3].isdigit() and
+            lines[4].isdigit() and 0 <= int(lines[4]) <= 1000)
+
+
+def session(args, out):
+    fake = args.dry_run is not None
+    root = out / "fake-volume" if fake else args.install
+    if fake:
+        (root / APPDIR).mkdir(parents=True)
+        (root / APPDIR / "old").write_bytes(b"previous")
+        (root / "Apps/Other.nanoapp").mkdir()
+        (root / DATA / "state").mkdir(parents=True)
+        (root / DATA / "state/other.pos").write_bytes(b"unrelated")
+        (root / "Library").mkdir()
+        (root / "Library/resident.hbapp").write_bytes(b"fake resident")
+        (root / "Library/lasttrace.bin").write_bytes(b"stale")
+    else:
+        require(sys.stdin.isatty(), "human terminal required")
+        require((SDK / "tools/macos/ipod_sg_raw").is_file(), "missing SDK reader")
+    ident = identity(root, fake)
+    shutil.copyfile(args.app, out / "ReadAlong.zip")
+    fixture, manifest = prepare_book(APP / "fixture/dist" / LANTERN, out, APP)
+    require(manifest["book"]["id"] == LANTERN, "wrong fixture")
+    install(root, out, fixture, ident, fake)
+    if not fake:
+        subprocess.run(["diskutil", "eject", root], check=True)
+        input("Leave USB attached. At the Home screen press Return before launching ReadAlong. ")
+        boot, count, _ = live(out, "before")
+    print("Play The Lantern Keeper from zero to EOF (~49 s) without touching the controls.")
+    if fake:
+        shutil.copyfile(args.dry_run, out / "lantern.txt")
+    else:
+        input("Stay in the reader at EOF and press Return. ")
+        seq, end, kept = live(out, "lantern")
+        require(seq == boot and end > count, "stale or different boot")
+        path = out / "lantern.txt"
+        lines = path.read_text().splitlines()
+        path.write_text("\n".join(lines[-min(kept, end-count):]) + "\n")
+    print(CHECKLIST)
+    if fake:
+        (root / DATA / "state" / (LANTERN + ".pos")).write_text(LANTERN+"\nch02\n\n48692\n1000\n")
+        checks = {"backup": (out / "backup" / APPDIR / "old").read_bytes() == b"previous",
+                  "preserved": (root / DATA / "state/other.pos").read_bytes() == b"unrelated"
+                  and (root / "Apps/Other.nanoapp").is_dir()}
+    else:
+        checks = {"operator": input("Did every applicable check pass? Type yes to confirm. ") == "yes"}
+        seq2, end2, _ = live(out, "interactive")
+        checks["fresh_interactive"] = seq2 == boot and end2 > end
+        rows = (out / "interactive.txt").read_text().splitlines()
+        active = "\n".join(rows[-max(1, end2-end):])
+        checks["interactive_audio"] = bool(re.search(r"^RATICK ", active, re.M)) and not re.search(
+            r"^(RAUND|RADEC|RAERR|RACHERR|RAHWERR) ", active, re.M)
+        input("Now unplug and reconnect USB. Press Return after the same volume mounts. ")
+    checks["state"] = collect(root, out, ident, fake)
+    trace = out / "lantern.txt"
+    with (out / "trace.json").open("w") as f:
+        checks["trace"] = subprocess.run([sys.executable, APP / "tools/trace_check.py", trace,
+             "--require-hwpos", "--require-perf", "--json"], stdout=f).returncode == 0
+    checks["complete"] = bool(re.search(r"^RAEND +0x0000be34 ", trace.read_text(), re.M))
+    with (out / "calibration.log").open("w") as f:
+        checks["calibration"] = subprocess.run([TOOLS / "readalong-calibrate", trace, "--app",
+            out / "ReadAlong.zip"], stdout=f, stderr=subprocess.STDOUT).returncode == 0
+    return checks
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", type=Path, metavar="EMULATOR_TRACE")
+    mode.add_argument("--install", type=Path, metavar="MOUNT", help="operator only, updates the mounted app")
+    p.add_argument("--app", type=Path, default=APP / "dist/ReadAlong.zip")
+    args = p.parse_args()
+    out = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix="ra-session-"))
+    print("Session", out, flush=True)
+    try:
+        checks = session(args, out)
+    except (OSError, ValueError, EOFError, subprocess.SubprocessError, zipfile.BadZipFile,
+            KeyboardInterrupt) as exc:
+        print("Stopped", str(exc), file=sys.stderr)
+        checks = {"completed": False}
+    mode = "DRY RUN" if args.dry_run else "DEVICE"
+    passed = all(checks.values())
+    (out / "verdict.json").write_text(json.dumps(dict(mode=mode, passed=passed, checks=checks), indent=2))
+    print(mode, "PASS" if passed else "FAIL", checks, out)
+    return int(not passed)

@@ -483,3 +483,63 @@ verified analog jack detect signal, a playing Music queue and concurrent
 mixer routing. Unplug, competing Music, system volume gain and ducking
 remain human listening tests. Home would exit the app. Neither Home nor
 a second SFX descriptor is a substitute for starting Music mid-play.
+
+## E16. One human-operated device session
+
+### Rehearse without a device
+
+```sh
+python3 emulator/tools/test_readalong_device.py
+nice -n 10 emulator/tools/readalong-device-session --dry-run runs/ra-gate-tkxi92n4-audio/trace.txt --app ../ipod-readalong-codex/build/catch2.zip
+```
+
+Dry mode creates its own fake mounted tree under runs/ra-session-*.
+It never invokes diskutil or a USB reader. Supply a complete uninterrupted
+Lantern emulator trace and the matching app. The script uses synthetic
+state, installs the real ZIP into the fake directory, runs the real
+trace checker and submits both calibration boots via the ReadAlong bus.
+Run r37bb6f passed this control. The failure tests cover a bad archive,
+a symlink, backup failure, a failed swap, stale progress and a different
+resident on return. Neither test exercises physical USB.
+
+### Human only, on the Mac with one authorized iPod
+
+Use the existing NanoApps installation documented in ReadAlong
+docs/device-install.md. The script pins that backup's resident SHA-256.
+Have the SDK macOS reader built, Python 3.11+, ffmpeg, the QEMU build,
+the two installed real books and enough free space for the backup.
+Confirm that ipod-readalong/dist/ReadAlong.zip is the intended diagnostic
+build. The following command updates the mounted app.
+
+```sh
+cd /Users/zeus/hub/NanoEmu-codex
+nice -n 10 emulator/tools/readalong-device-session --install /Volumes/IPOD
+```
+
+1. The script checks the external USB FAT mount, volume UUID and resident
+   hash. It copies Apps and Data/ReadAlong into a private host directory,
+   verifies the backup, adds the matching Lantern book if absent and
+   replaces only Apps/ReadAlong.nanoapp. A conflicting Lantern package
+   stops the update. The resident is read only. The prior app remains
+   available in backup/Apps. A failed swap attempts to restore it.
+2. After automatic eject, keep the USB cable attached. At Home press
+   Return for the initial boot and ring count. Open ReadAlong and play
+   Lantern from zero without interruption. Press Return at EOF, about
+   49 s later, before leaving the reader.
+3. Follow the printed 60 s real-book checklist, then return to Library.
+   Confirm the observations in the terminal. The script reads the live
+   ring again before inviting you to disconnect and reconnect USB.
+4. Wait for the same volume to mount and press Return. The script checks
+   identity and app contents again, collects state and archives any
+   Library/lasttrace.bin as previous-boot.bin. Reconnection can exit
+   the app. Only the separately saved live Lantern trace is suitable
+   for calibration. Never substitute the previous boot's trace.
+
+Read verdict.json in the printed directory. PASS requires operator
+confirmation, fresh live records from the same boot, a new or updated
+Lantern state file, successful trace_check with hardware position and
+performance markers, EOF and the E13 prediction check. An incomplete
+session fails. Keep the backup and reports private. If calibration alone
+is interrupted, retry readalong-calibrate with the saved lantern.txt
+and --app pointing to the session's ReadAlong.zip. Eject through Finder
+after inspection. No firmware operation is part of this workflow.
