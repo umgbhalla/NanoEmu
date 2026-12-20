@@ -371,3 +371,26 @@ nonzero. Check a separate capture before claiming predictive accuracy.
 To install the ReadAlong gate wrapper from that project's root, run
 `install -m 755 /Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-integration/gate tools/gate`.
 Set NANOEMU to override the default checkout.
+
+## E11. Panel regression
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_ui.py --app ../ipod-readalong-codex/build/merged0.zip
+python3 emulator/tools/readalong_ui.py --work runs/ra-oh0ebmq8
+python3 emulator/tools/test_readalong_ui.py
+```
+
+Submit the first command via the bus. The second regrades a saved run
+offline. The reviewed Lantern baseline uses merged0.zip (98715bf9),
+shift 2 and 250 us per sector. Independent replay r749958 passed five
+screens and sixteen regions. Library, light Reader and Contents have
+distinct layouts. Both pinch directions reached the guest SPI handler.
+This build treats the spread as a sentence seek. Its two post-gesture
+images are equal. They establish the pre-zoom behavior only.
+
+Each --golden directory pairs steps.json with reviewed PNGs and regions.json.
+Rows give the label, exclusive-end rectangle, maximum RGB channel delta
+and allowed number of pixels above that delta. Every pixel must be covered.
+A failed region produces a 4x difference image and a nonzero exit. See
+pixels.json for counts. Review new renders before copying them from the
+guest directory. The test never updates expectations automatically.
