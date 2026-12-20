@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+repo=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+exec "${NANOEMU:-/Users/zeus/hub/NanoEmu-codex}/emulator/tools/readalong-gate" --repo "$repo" "$@"

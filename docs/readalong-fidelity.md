@@ -325,3 +325,49 @@ Its 153 descriptors produced 2147328 exact frames. The 44 measured
 intervals ran at 1.000x with zero reported underruns. As a negative
 control, the PCM checker rejected vfp.zip with 20800 differing frames
 starting at frame 28224, despite a clean gap report.
+
+## E13. Capture once and fit the timing model
+
+### Human operator only
+
+Use the already installed diagnostic build with S3 markers. Keep its exact
+ZIP. Use the stock two-segment Lantern package, at position zero, with no
+mock clock. Keep the cable attached and eject the iPod in Finder. On the
+iPod open ReadAlong, start Lantern from the beginning and let it finish
+once without interaction. Stay in the reader. Immediately run the following
+on the Mac before exiting, reconnecting or rebooting. The SDK's ejected
+reader must already be built. It reads the current boot's last 255 records.
+If the read fails, stop. Do not switch modes or write to the device.
+
+```sh
+cd /Users/zeus/hub/NanoEmu-codex
+sdk=/Users/zeus/hub/ipod-nano7-repos/nfzerox__NanoApps
+ra=/Users/zeus/hub/ipod-readalong-codex
+capture=$(mktemp -d "$PWD/runs/ra-device-XXXXXXXX")
+python3 "$ra/tools/live_trace.py" "$sdk" > "$capture/trace.txt" &&
+  emulator/tools/readalong-calibrate "$capture/trace.txt" --app "$ra/build/merged0.zip"
+```
+
+Replace merged0.zip with the exact installed ZIP. With the matching
+dist/ReadAlong.zip in ipod-readalong, simply run
+`emulator/tools/readalong-calibrate DEVICE_TRACE`. The calibrator only
+reads saved text and launches two serial guests via the bus. It requires
+RAEND, at least three RAPERF windows and RASEG timing. A truncated ring,
+different window count or different segment sequence cannot be paired.
+Check the ZIP digest, start position and package before comparing.
+
+The first guest uses shift 2 and 250 us per sector. The median RAPERF
+maximum tick ratio scales the CPU cost to the nearest ICOUNT shift (0..5).
+The median ratio of matching nonzero RASEG total durations scales the
+sector cost (1..100000 us). These are effective costs. Scheduling and
+filesystem overhead contribute to both measurements. The CPU scale also
+sets the estimated decode and flush costs. The second guest actually runs
+those settings. The command prints the fitted table, both comparisons and
+a runs/ra-calibrate-* directory with result.json. Use its model.shift and
+model.read_us as --shift and --read-us on subsequent --fixed runs. Exit 0
+meets E8 on this capture, 1 misses the target, and insufficient data exits
+nonzero. Check a separate capture before claiming predictive accuracy.
+
+To install the ReadAlong gate wrapper from that project's root, run
+`install -m 755 /Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-integration/gate tools/gate`.
+Set NANOEMU to override the default checkout.
