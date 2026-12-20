@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run JSON steps on a disposable, headless ReadAlong guest."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,17 @@ def stage(args, work):
 
 
 def launch(args, work, steps):
+    # Catch simultaneous invocations and callers outside the bus. Keep the
+    # lock until the launcher has reaped QEMU, even on a failed assertion.
+    with (ROOT / "runs/.readalong.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        commands = subprocess.check_output(["ps", "-axo", "comm"], text=True)
+        if any(Path(cmd.strip()).name == "qemu-system-arm" for cmd in commands.splitlines()):
+            raise RuntimeError("QEMU slot occupied")
+        _launch(args, work, steps)
+
+
+def _launch(args, work, steps):
     env = dict(os.environ, NANO7_FILES=str(work / "Files"), NANO7_RTC="snapshot",
                NANO7_SFX="1", NANO7_READ_US=str(args.read_us), HOST_AUDIO="0",
                SCREEN="none", NO_WEB="1", PCM="out.wav", MS="0",

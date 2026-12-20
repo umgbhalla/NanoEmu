@@ -281,3 +281,47 @@ the largest-block query in the private assisted OS only while RAOPEN is in
 the recent trace. It exercises refusal logic, not allocator fragmentation.
 The packaged app, resident and loader checks stay intact. These scenarios
 test recovery. A separate uninterrupted run grades audio continuity.
+
+## E10. Merge gate
+
+Run this command directly from NanoEmu-codex. The wrapper submits one
+trochia job under the ReadAlong bus root with `nice -n 10`. It checks
+for an occupied QEMU slot, runs four guests in sequence, streams the
+job log and returns the worker's exit code. The wrapper stops the job
+at 295 seconds. Reserve the slot for the entire run.
+
+```sh
+emulator/tools/readalong-gate --repo ../ipod-readalong-claude --app ../ipod-readalong-codex/build/s5vfp.zip
+```
+
+From a ReadAlong checkout or its tools directory, call
+`/Users/zeus/hub/NanoEmu-codex/emulator/tools/readalong-gate`.
+It defaults to that checkout and dist/ReadAlong.zip. Use --repo to
+select a checkout with the Lantern fixture, tools/trace_check.py,
+tools/pcm_check.c and app/minimp3_impl.c. Use --app to select a built
+ZIP. The worker copies and hashes the ZIP once for all profiles. Build
+NanoEmu first. The gate needs Python 3 with Pillow, Node, cc and trochia.
+
+The first three boots run the six E9 cases. The fourth plays the whole
+Lantern recording without faults and must reach RAEND. The gate checks
+the WAV clock and gaps with a 48692 ms floor, then checks the raw guest
+trace with `trace_check.py --require-hwpos --json`. It passes through
+the app's RATICK timestamps unchanged. Older apps without RATICK use
+the trace checker's cadence estimate. A separate continuous MP3 decode
+with ReadAlong's PCM checker must match every stereo sample, including
+the start fade and the segment boundary. This last check can detect
+reordered blocks even when timing and frame count pass.
+
+The printed runs/ra-gate-* directory contains request.json, result.json
+with the ZIP digest and evidence paths, wav.json, trace.json and pcm.txt.
+The sibling directory ending in -audio retains trace.txt, out.wav and
+out.wav.csv. Each fault profile keeps checks.json. A nonzero exit, a
+missing report or a false check blocks the merge. These results describe
+the assisted guest. Physical timing still needs the matched E8 comparison.
+
+Run r2c1045 passed all ten checks in 70.09 s with s5vfp.zip
+(SHA-256 957fc0317f27a48b64e0afbb5ffba92bd61ba8b4adc9185311135475b46d9f2b).
+Its 153 descriptors produced 2147328 exact frames. The 44 measured
+intervals ran at 1.000x with zero reported underruns. As a negative
+control, the PCM checker rejected vfp.zip with 20800 differing frames
+starting at frame 28224, despite a clean gap report.

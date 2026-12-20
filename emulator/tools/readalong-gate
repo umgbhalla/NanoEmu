@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Submit a single low-priority merge check and return its exit status."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from readalong import APP, ROOT
+
+
+def bus(*args):
+    cmd = ["trochia", "--root", "/Users/zeus/hub/ipod-readalong", "--json", *args]
+    return json.loads(subprocess.check_output(cmd, text=True))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    here = Path.cwd()
+    default = next((d for d in (here, here.parent) if (d / "emulator-bootstrap/stage_demo.py").exists()), APP)
+    p.add_argument("--repo", type=Path, default=default)
+    p.add_argument("--app", type=Path, help="default: REPO/dist/ReadAlong.zip")
+    args = p.parse_args()
+    repo = args.repo.resolve()
+    app = (args.app or repo / "dist/ReadAlong.zip").resolve()
+    for path in [app, repo / "tools/trace_check.py", repo / "tools/pcm_check.c"]:
+        if not path.is_file():
+            p.error(f"missing {path}")
+    active = [r for r in bus("runs")["runs"] if r["code"] is None]
+    if active:
+        print("Active runs", [(r["id"], r["label"]) for r in active])
+    if any("readalong_gate.py" in r["cmd"] for r in active):
+        p.error("a ReadAlong gate is already running")
+    if any(Path(c).name == "qemu-system-arm" for c in
+           subprocess.check_output(["ps", "-axo", "comm"], text=True).splitlines()):
+        p.error("QEMU slot occupied")
+    out = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix="ra-gate-"))
+    (out / "request.json").write_text(json.dumps({"app": str(app), "repo": str(repo)}))
+    job = bus("run", "--background", "--cwd", str(ROOT), "--label", "readalong-gate",
+              "--", "nice", "-n", "10", "python3", "-u", "emulator/tools/readalong_gate.py",
+              str(out.relative_to(ROOT)))["run"]
+    print(job["id"], out, flush=True)
+    start = time.monotonic()
+    with open(job["log"]) as log:
+        try:
+            while time.monotonic() - start < 295:
+                print(log.read(), end="", flush=True)
+                row = next(r for r in bus("runs")["runs"] if r["id"] == job["id"])
+                if row["code"] is not None:
+                    print(log.read(), end="", flush=True)
+                    return row["code"]
+                time.sleep(1)
+        except KeyboardInterrupt:
+            bus("kill", job["id"])
+            raise
+    bus("kill", job["id"])
+    raise SystemExit("gate exceeded 295 seconds")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
