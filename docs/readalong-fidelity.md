@@ -505,7 +505,10 @@ resident on return. Neither test exercises physical USB.
 ### Human only, on the Mac with one authorized iPod
 
 Use the existing NanoApps installation documented in ReadAlong
-docs/device-install.md. The script pins that backup's resident SHA-256.
+docs/device-install.md. The script accepts only the verified stock backup (c79da258...fb2091)
+and ReadAlong-patched n7airpods (eea4c2d6...376cb8) SHA-256 values.
+backup/inventory.json records resident_variant and the full resident_sha256.
+Changing between those two builds during a session fails the remount check.
 Have the SDK macOS reader built, Python 3.11+, ffmpeg, the QEMU build,
 the two installed real books and enough free space for the backup.
 Confirm that ipod-readalong/dist/ReadAlong.zip is the intended diagnostic

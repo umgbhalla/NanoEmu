@@ -1,10 +1,12 @@
 """Session failure paths confined to disposable fake directories."""
+import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from readalong_device import APPDIR, DATA, ROOT, identity, install, collect, MEMBERS, LANTERN
+from readalong_device import APPDIR, DATA, ROOT, identity, install, collect, MEMBERS, LANTERN, RESIDENT, sha
 
 
 class DeviceKit(unittest.TestCase):
@@ -44,6 +46,36 @@ class DeviceKit(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.update()
         self.assertEqual(self.old.read_bytes(), b"OLD")
+
+    def test_resident_allowlist_and_exact_remount(self):
+        stock = "c79da25880cecb0f39f0f7da395b9f8b00dc374fa4c3d9a56f9e26f4fefb2091"
+        patched = "eea4c2d6e7cae78c6aab17e64686579ea2724575ee4c30b0cdc42127ad376cb8"
+        self.assertEqual(RESIDENT, {stock: "stock-backup", patched: "patched"})
+        info = plistlib.dumps(dict(MountPoint=str(self.vol), Internal=False,
+                                    BusProtocol="USB", VolumeUUID="mock", FilesystemType="msdos"))
+        def local_path(name):
+            return self.vol.parent if name == "/Volumes" else Path(name)
+
+        # Run the mount checks on a temporary tree. No disk or transport tools.
+        with patch("readalong_device.sys.platform", "darwin"), \
+             patch("readalong_device.Path", side_effect=local_path), \
+             patch.object(Path, "is_mount", return_value=True), \
+             patch("readalong_device.subprocess.check_output", return_value=info), \
+             patch("readalong_device.sha", side_effect=lambda p: digest if p == self.resident else sha(p)):
+            digest = "0" * 64
+            with self.assertRaisesRegex(ValueError, "unknown resident"):
+                identity(self.vol, False)
+            digest = patched
+            ident = identity(self.vol, False)
+            self.assertEqual(ident, ("mock", patched))
+            install(self.vol, self.out, self.fixture, ident, False)
+            saved = json.loads((self.out / "backup/inventory.json").read_text())
+            self.assertEqual(saved["resident_variant"], "patched")
+            self.assertEqual(saved["resident_sha256"], patched)
+            digest = stock
+            self.assertEqual(identity(self.vol, False), ("mock", stock))
+            with self.assertRaisesRegex(ValueError, "different volume or resident"):
+                collect(self.vol, self.out, ident, False)
 
     def test_remount_mismatch(self):
         self.update()
