@@ -78,6 +78,7 @@ static chapter_load_t load;
 
 int main(int argc, char **argv)
 {
+    int full = argc == 2 && !strcmp(argv[1], "--full");
     cfg_default();
     cfg.dec_full_us = 712;
     cfg.bytes_per_s = 16384000;
@@ -111,13 +112,14 @@ int main(int argc, char **argv)
         ra_audio_tick();
         ra_audio_state_t st;
         ra_audio_get_state(&st);
-        REQUIRE(st.playing && nV == 1 && !V[0].quiet);
+        REQUIRE((st.playing || (full && st.ended)) && nV == 1 && !V[0].quiet);
         /* Consume each recorded block once. Keep memory independent of duration. */
         frames += V[0].rec_n;
         V[0].rec_n = V[0].mark_n = 0;
         int elapsed = (int)(frames * 1000 / cfg.out_rate);
         int clock_ms = (int)((g_now_us - V[0].start_us) / 1000);
-        REQUIRE(abs(clock_ms - elapsed) <= 1);
+        /* The last poll can follow the final mixer sample by one worker sleep. */
+        REQUIRE(abs(clock_ms - elapsed) <= (st.ended ? 21 : 1));
         int drift = abs(st.pos_ms - elapsed);
         if (drift > worst) worst = drift;
         int next = chapter_at(chapters, count, ci, st.pos_ms);
@@ -130,19 +132,24 @@ int main(int argc, char **argv)
             chapter_begin(&load, views[preparing % 2], &chapters[preparing]);
         }
         if (load.phase != CH_READY) REQUIRE(chapter_step(&load, read_text, no_pages) >= 0);
-        if (elapsed >= sample) {
+        if (elapsed >= sample || st.ended) {
             ra_audio_perf_t p;
             ra_audio_get_perf(&p);
             printf("%d,%d,%d,%u,%d,%u,%u,%u\n", elapsed, st.pos_ms, worst,
                    hb_os_heap_largest(), ci+1, p.underruns, p.starves, p.seg_prefetched);
             REQUIRE(hb_os_heap_largest() == first && !p.underruns && !p.starves && worst <= 1);
-            if (elapsed >= 7200000) {
+            if (full && st.ended) {
+                REQUIRE(frames == (uint64_t)in.total_frames * in.frame_samples);
+                REQUIRE(ci == count - 1 && p.seg_prefetched == in.segment_count - 1);
+                break;
+            }
+            if (!full && elapsed >= 7200000) {
                 REQUIRE(ci > 0 && p.seg_prefetched > 200);
                 break;
             }
             sample += 5000;
         }
-        REQUIRE(g_now_us < 7210000000ULL);
+        REQUIRE(g_now_us < (uint64_t)(in.duration_ms + 10000) * 1000);
         sim_advance(20000);
     }
     ra_audio_close();

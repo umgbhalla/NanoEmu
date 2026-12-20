@@ -565,3 +565,32 @@ On the 694-segment book, r3ac962 (mono1) and rf402f7 (seek1) crossed at
 1185408/1185408 stereo frames. See join.json and scale.json. Run rd821a7
 changed one bit at the join in a temporary WAV copy. The checker identified
 the exact bad frame. The eight later manual seeks are graded separately.
+
+## E19. Largest free block over the real book
+
+```sh
+nice -n 10 python3 emulator/tools/readalong_soak.py
+nice -n 10 python3 emulator/tools/readalong_soak.py --full
+python3 emulator/tools/test_readalong_soak.py
+```
+
+Run the two soaks separately via the bus. Both compile ReadAlong's
+native engine and stream the private 694-segment package in order.
+The default stops after two hours. --full continues through EOF and checks
+the exact frame count, all 693 prefetches, all 14 chapter transitions and
+the final voice drain. The same allocator and virtual clock limits as E12
+apply. These samples cover native engine allocations only.
+
+Each run writes samples.csv every five virtual seconds, minutes.csv with
+minimum and maximum largest-free bytes, and trend.json with net change,
+extrema and the least-squares slope in bytes/hour. The gate requires a
+flat series. A transient dip fails even if the slope is zero.
+
+| Run | Played ms | Samples | Chapters crossed | Largest free (bytes) | Bytes/hour | Wall seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| r3da08f | 7200025 | 1441 | 7 | 3411744 | 0 | 2.262 |
+| r9ebc7b | 23187696 | 4639 | 14 | 3411744 | 0 | 6.525 |
+
+Both runs used the mono-capable S5 hooks at ReadAlong b9f90f1. The
+two-hour series matched the first two hours of the full run. Both had
+zero observed playhead drift, underruns and starves.
