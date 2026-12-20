@@ -239,7 +239,7 @@ static struct {
     int64_t origin;
     uint64_t frame;
     uint32_t desc, pcm, frames, repeat, cursor, volume;
-    bool started, accepted, padding;
+    bool started, accepted, padding, mono;
 } fx;
 
 static bool sfx_ram(uint32_t p, uint32_t len)
@@ -265,11 +265,12 @@ static bool sfx_valid(uint32_t d)
     }
     uint32_t bytes = ldl_le_phys(&address_space_memory, d + 12);
     uint32_t rate = ldl_le_phys(&address_space_memory, d + 0x14);
-    return bytes && !(bytes & 3) && bytes <= 1024 * 1024 &&
+    uint32_t channels = ldl_le_phys(&address_space_memory, d + 0x18);
+    return bytes && bytes <= 1024 * 1024 &&
+        ((channels == 2 && !(bytes & 3) && (rate == 22050 || rate == SFX_RATE)) ||
+         (channels == 1 && !(bytes & 1) && rate == SFX_RATE)) &&
         sfx_ram(ldl_le_phys(&address_space_memory, d + 4), bytes) &&
         !ldub_phys(&address_space_memory, d + 0x10) &&
-        (rate == 22050 || rate == SFX_RATE) &&
-        ldl_le_phys(&address_space_memory, d + 0x18) == 2 &&
         ldl_le_phys(&address_space_memory, d + 0x1c) == 16 &&
         !ldl_le_phys(&address_space_memory, d + 0x38) &&
         !ldl_le_phys(&address_space_memory, d + 0x3c) &&
@@ -284,7 +285,8 @@ static void sfx_take(uint32_t d)
 
     fx.desc = d;
     fx.pcm = ldl_le_phys(as, d + 4);
-    fx.frames = ldl_le_phys(as, d + 12) / 4;
+    fx.mono = ldl_le_phys(as, d + 0x18) == 1;
+    fx.frames = ldl_le_phys(as, d + 12) / (fx.mono ? 2 : 4);
     fx.repeat = SFX_RATE / rate;
     fx.volume = MIN(ldl_le_phys(as, d + 0x24), 0x7fffu);
     fx.padding = false;
@@ -326,7 +328,12 @@ static void sfx_tick(void *opaque)
     while (fx.desc && fx.frame < end) {
         uint32_t total = fx.frames * fx.repeat;
         while (fx.frame < end && fx.cursor < total) {
-            sfx_emit(s, ldl_le_phys(as, fx.pcm + 4 * (fx.cursor / fx.repeat)));
+            if (fx.mono) {
+                uint32_t sample = lduw_le_phys(as, fx.pcm + 2 * fx.cursor);
+                sfx_emit(s, sample * 0x10001u);
+            } else {
+                sfx_emit(s, ldl_le_phys(as, fx.pcm + 4 * (fx.cursor / fx.repeat)));
+            }
             fx.cursor++;
         }
         stl_le_phys(as, SFX_VOICE + 0x50, fx.frames - fx.cursor / fx.repeat);

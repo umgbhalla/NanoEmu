@@ -99,15 +99,28 @@ class ReadAlong(unittest.TestCase):
                     step(25)
                     self.assertEqual(read(voice+0x48), 221)
                     step(5)
+                    # An odd source count also checks the last halfword.
+                    write(b+0x34, 0)
+                    write(b+12, 441*2)
+                    write(b+20, 44100)
+                    write(b+24, 1)
+                    write(mailbox, b)
+                    self.assertEqual(read(b+0x40), 441)
+                    step(5)
+                    self.assertEqual(read(voice+0x50), 221)
+                    step(5)
+                    self.assertEqual(read(b+0x64), 0)
                 finally:
                     proc.terminate()
                     proc.wait(timeout=10)
             with wave.open(str(wav)) as stream:
                 pcm = stream.readframes(stream.getnframes())
             self.assertEqual(pcm, struct.pack('<I', first)*882 + struct.pack('<I', second)*882 +
-                             bytes(4410*4) + struct.pack('<I', second)*882 + bytes(441*4))
+                             bytes(4410*4) + struct.pack('<I', second)*882 + bytes(441*4) +
+                             struct.pack('<II', 0xc030c030, 0x70107010)*220 +
+                             struct.pack('<I', 0xc030c030))
             result = grade(wav, allow_end=True)
-            self.assertEqual([r['event'] for r in result['issues']], ['empty', 'gap', 'padding'])
+            self.assertEqual([r['event'] for r in result['issues']], ['empty', 'gap', 'padding', 'empty'])
 
 
 if __name__ == '__main__':

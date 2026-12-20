@@ -11,9 +11,10 @@ stock playback and boot code are unchanged.
 The shim intercepts SFXPlayer::play at 0x0841828c. Its Thumb code and one
 voice occupy the unused body of the assisted disk read function. Unsupported
 formats fall through to the original prologue. The model accepts untrimmed
-stereo signed 16-bit PCM at 22050 or 44100 Hz, uses descriptor volume and
+signed 16-bit PCM (stereo 22050/44100 Hz or mono 44100 Hz), uses volume and
 reads live samples every guest millisecond. It duplicates 22050 Hz frames
-for the 44100 Hz output. This models timing and in-place fades. It does not
+for the 44100 Hz output. Mono uses bytes/2 source frames and sends each
+sample once to both channels. This models timing and in-place fades. It does not
 reproduce Apple's interpolation filter, concurrent mixing or analog output.
 A new play replaces the current voice. Do not use save states in this mode.
 
