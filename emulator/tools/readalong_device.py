@@ -225,6 +225,28 @@ def live(out, name):
     return tuple(map(int, m.groups()))
 
 
+def key_positions(text):
+    """Report only the three fresh touch coordinates, in physical key order."""
+    taps = [(int(a, 16), int(b, 16)) for a, b in re.findall(
+        r"^RAKEYY +(0x[0-9a-f]+) +(0x[0-9a-f]+)$", text, re.M)]
+    require([slot for slot, y in taps] == [0, 1, 2], "missing or repeated key-position tap")
+    ys = [y for slot, y in taps]
+    require(0 <= ys[0] < ys[1] < ys[2] < 432, "invalid key positions")
+    return dict(zip(("volume_up", "play_pause", "volume_down"), ys))
+
+
+def capture_keys(out, boot, before):
+    input("Key position calibration. Tap the blue strip beside the centre of Volume +, "
+          "Play/Pause and Volume - in order. When the reader returns, press Return. ")
+    seq, end, kept = live(out, "key-taps")
+    require(seq == boot and 0 < end - before <= kept, "stale or incomplete key capture")
+    rows = (out / "key-taps.txt").read_text().splitlines()
+    result = key_positions("\n".join(rows[-(end-before):]))
+    (out / "key-positions.json").write_text(json.dumps(result, indent=2))
+    print("Measured key positions in screen pixels", result, flush=True)
+    return end
+
+
 def collect(root, out, ident, fake):
     require(identity(root, fake) == ident, "different volume or resident after remount")
     require(inventory(root / APPDIR) == inventory(out / "new-app"), "installed app changed")
@@ -319,12 +341,17 @@ def session(args, out):
     if fake:
         shutil.copyfile(args.dry_run, out / "lantern.txt")
     else:
-        input("Stay in the reader at EOF and press Return. ")
+        input("At EOF press Return before tapping the screen, even if Key positions appears. ")
         seq, end, kept = live(out, "lantern")
         require(seq == boot and end > count, "stale or different boot")
         path = out / "lantern.txt"
         lines = path.read_text().splitlines()
         path.write_text("\n".join(lines[-min(kept, end-count):]) + "\n")
+        ruler = "RAKEYCAL " in path.read_text()
+        if ruler or args.key_positions:
+            end = capture_keys(out, boot, end)
+        else:
+            print("Key position calibration unavailable in this build. No estimates recorded.")
     print(CHECKLIST)
     if fake:
         (root / DATA / "state" / (LANTERN + ".pos")).write_text(LANTERN+"\nch02\n\n48692\n1000\n")
@@ -334,6 +361,8 @@ def session(args, out):
     else:
         input("After the checklist, leave USB attached and press Return to capture the live trace. ")
         checks = {}
+        if ruler or args.key_positions:
+            checks["key_positions"] = (out / "key-positions.json").is_file()
         seq2, end2, _ = live(out, "interactive")
         checks["fresh_interactive"] = seq2 == boot and end2 > end
         rows = (out / "interactive.txt").read_text().splitlines()
@@ -361,7 +390,11 @@ def main():
     mode.add_argument("--dry-run", type=Path, metavar="EMULATOR_TRACE")
     mode.add_argument("--install", type=Path, metavar="MOUNT", help="operator only, updates the mounted app")
     p.add_argument("--app", type=Path, default=APP / "dist/ReadAlong.zip")
+    p.add_argument("--key-positions", action="store_true",
+                   help="require the session 2 key ruler after EOF")
     args = p.parse_args()
+    if args.key_positions and args.dry_run:
+        p.error("key positions require an interactive capture")
     out = Path(tempfile.mkdtemp(dir=ROOT / "runs", prefix="ra-session-"))
     print("Session", out, flush=True)
     try:
@@ -372,6 +405,10 @@ def main():
         checks = {"completed": False}
     mode = "DRY RUN" if args.dry_run else "DEVICE"
     passed = all(checks.values())
-    (out / "verdict.json").write_text(json.dumps(dict(mode=mode, passed=passed, checks=checks), indent=2))
+    report = dict(mode=mode, passed=passed, checks=checks)
+    positions = out / "key-positions.json"
+    if positions.is_file():
+        report["key_y_px"] = json.loads(positions.read_text())
+    (out / "verdict.json").write_text(json.dumps(report, indent=2))
     print(mode, "PASS" if passed else "FAIL", checks, out)
     return int(not passed)

@@ -1,0 +1,9 @@
+[
+  ["wait",51000],
+  ["shot","volume-up.png"],
+  ["assert-trace","^RAKEYCAL "],
+  ["tap",14,47,160], ["wait",500], ["shot","play-pause.png"],
+  ["tap",14,121,160], ["wait",500], ["shot","volume-down.png"],
+  ["tap",14,195,160], ["wait",500], ["shot","reader.png"],
+  ["assert-trace","^RAKEYY +0x00000002 "]
+]
