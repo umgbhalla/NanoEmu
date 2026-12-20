@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 from readalong import APP, ROOT, TOOLS, prepare_book
@@ -200,6 +201,52 @@ def collect(root, out, ident, fake):
             lines[4].isdigit() and 0 <= int(lines[4]) <= 1000)
 
 
+def eject(root, ident, out):
+    """Allow Spotlight to release the volume before escalating an mds dissent."""
+    def disk_id():
+        info = plistlib.loads(subprocess.check_output(["diskutil", "info", "-plist", root]))
+        disk = info.get("ParentWholeDisk") or info.get("DeviceIdentifier", "")
+        match = re.fullmatch(r"(disk[0-9]+)(?:s[0-9]+)?", disk)
+        require(match and info.get("MountPoint") == str(root) and
+                info.get("VolumeUUID") == ident[0] and info.get("Internal") is False and
+                info.get("BusProtocol") == "USB", "eject target changed")
+        return match[1]
+
+    def log(message):
+        print(message, flush=True)
+        with (out / "eject.log").open("a") as f:
+            print(message, file=f)
+
+    disk = disk_id()
+    subprocess.run(["sync"], check=True)
+    deadline = time.monotonic() + 45
+    delay = 1
+    attempt = 0
+    while True:
+        attempt += 1
+        require(disk_id() == disk, "disk changed before eject")
+        result = subprocess.run(["diskutil", "eject", root], capture_output=True, text=True)
+        if result.returncode == 0:
+            log(f"Normal eject succeeded on attempt {attempt} ({disk})")
+            return
+        reason = (result.stdout + result.stderr).strip()
+        log(f"Eject attempt {attempt} failed ({disk}) {reason}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, 8)
+
+    require(re.search(r"\bmds(?:_stores)?\b", reason, re.I),
+            "eject blocked by something other than Spotlight, see eject.log")
+    log(f"Spotlight still holds {disk} after 45 s. Syncing before forced unmount and eject.")
+    subprocess.run(["sync"], check=True)
+    require(identity(root, False) == ident and disk_id() == disk, "disk changed before unmount")
+    subprocess.run(["diskutil", "unmountDisk", "force", disk], check=True)
+    subprocess.run(["diskutil", "eject", disk], check=True)
+    log(f"Eject after forced unmount succeeded ({disk})")
+
+
 def session(args, out):
     fake = args.dry_run is not None
     root = out / "fake-volume" if fake else args.install
@@ -221,7 +268,7 @@ def session(args, out):
     require(manifest["book"]["id"] == LANTERN, "wrong fixture")
     install(root, out, fixture, ident, fake)
     if not fake:
-        subprocess.run(["diskutil", "eject", root], check=True)
+        eject(root, ident, out)
         input("Leave USB attached. At the Home screen press Return before launching ReadAlong. ")
         boot, count, _ = live(out, "before")
     print("Play The Lantern Keeper from zero to EOF (~49 s) without touching the controls.")

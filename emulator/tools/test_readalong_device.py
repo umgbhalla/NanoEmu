@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 import plistlib
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from readalong_device import APPDIR, DATA, ROOT, identity, install, collect, MEMBERS, LANTERN, RESIDENT, sha
+from readalong_device import APPDIR, DATA, ROOT, identity, install, collect, MEMBERS, LANTERN, RESIDENT, sha, eject
 
 
 class DeviceKit(unittest.TestCase):
@@ -57,6 +58,38 @@ class DeviceKit(unittest.TestCase):
         self.assertEqual([p.name for p in book.iterdir()], ["manifest.json"])
         self.assertEqual((book / "manifest.json").read_bytes(), b"book")
         self.assertEqual((self.out / "backup" / APPDIR / "app.hbapp").read_bytes(), b"OLD")
+
+    def fake_eject(self, errors):
+        info = plistlib.dumps(dict(MountPoint=str(self.vol), Internal=False, BusProtocol="USB",
+                                    VolumeUUID="fake", ParentWholeDisk="disk42"))
+        now = [0]
+        commands = []
+
+        def command(cmd, **kw):
+            commands.append(cmd)
+            if cmd == ["diskutil", "eject", self.vol] and errors:
+                return subprocess.CompletedProcess(cmd, 1, "", errors.pop(0))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with patch("readalong_device.subprocess.check_output", return_value=info), \
+             patch("readalong_device.subprocess.run", side_effect=command), \
+             patch("readalong_device.identity", return_value=self.ident), \
+             patch("readalong_device.time.monotonic", side_effect=lambda: sum(now)), \
+             patch("readalong_device.time.sleep", side_effect=now.append):
+            eject(self.vol, self.ident, self.out)
+        return commands, sum(now)
+
+    def test_spotlight_retry(self):
+        commands, elapsed = self.fake_eject(["Unmount dissented by PID 385 mds"] * 2)
+        self.assertEqual(elapsed, 3)
+        self.assertEqual(commands, [["sync"]] + [["diskutil", "eject", self.vol]] * 3)
+
+    def test_spotlight_force(self):
+        commands, elapsed = self.fake_eject(["Unmount dissented by PID 385 mds"] * 20)
+        self.assertEqual(elapsed, 45)
+        self.assertEqual(commands[-3:], [["sync"], ["diskutil", "unmountDisk", "force", "disk42"],
+                                        ["diskutil", "eject", "disk42"]])
+        self.assertIn("forced unmount succeeded", (self.out / "eject.log").read_text())
 
     def test_bad_zip(self):
         with zipfile.ZipFile(self.zip, "a") as z:
