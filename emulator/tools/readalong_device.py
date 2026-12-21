@@ -18,6 +18,7 @@ SDK = APP.parent / "ipod-nano7-repos/nfzerox__NanoApps"
 RESIDENT = {
     "c79da25880cecb0f39f0f7da395b9f8b00dc374fa4c3d9a56f9e26f4fefb2091": "stock-backup",
     "eea4c2d6e7cae78c6aab17e64686579ea2724575ee4c30b0cdc42127ad376cb8": "patched",
+    "15fcecc6131a9469d6ddacbd1fdd6567206e39bf7c01822d702fd67d9e95e7c0": "platform-rc3-p2-p8",
 }
 APPDIR = Path("Apps/ReadAlong.nanoapp")
 DATA = Path("Data/ReadAlong")
